@@ -65,8 +65,8 @@ function RequestDetails({ requestId, creatorFolder, editing, onTotalChange, }) {
             supabase.from("personal_creator_request_schedule").select("*").eq("request_id", requestId).order("sort_order"),
             supabase.from("personal_creator_request_assets").select("*").eq("request_id", requestId).order("sort_order")
         ]);
-        if (a.error || b.error || c.error)
-            setError([a.error?.message, b.error?.message, c.error?.message].filter(Boolean).join(" / "));
+        if (a.error || b.error || c.error || d.error || m.error)
+            setError([a.error?.message, b.error?.message, c.error?.message,d.error?.message,m.error?.message].filter(Boolean).join(" / "));
         else {
             const rows = (a.data || []);
             setItems(rows);
@@ -245,8 +245,11 @@ function validDriveUrl(value) { try {
 catch {
     return false;
 } }
-export default function CreatorMemo() {
-    const [tab, setTab] = useState("creators");
+export default function CreatorMemo({ mode = "creators", openRequests }) {
+    const [tab, setTab] = useState(mode);
+    const [kind,setKind] = useState("request");
+    const [materialCats,setMaterialCats] = useState([]);
+    const [materials,setMaterials] = useState([]);
     const [creators, setCreators] = useState([]);
     const [requests, setRequests] = useState([]);
     const [areas, setAreas] = useState(defaultAreas);
@@ -264,11 +267,11 @@ export default function CreatorMemo() {
     const reload = useCallback(async () => {
         if (!supabase)
             return;
-        const [a, b, c] = await Promise.all([supabase.from("personal_creators").select("*").order("name"), supabase.from("personal_creator_requests").select("*").order("created_at", { ascending: false }), supabase.from("personal_creator_fields").select("name").order("name")]);
-        if (a.error || b.error || c.error)
-            setError([a.error?.message, b.error?.message, c.error?.message].filter(Boolean).join(" / "));
+        const [a, b, c, d, m] = await Promise.all([supabase.from("personal_creators").select("*").order("name"), supabase.from("personal_creator_requests").select("*").order("created_at", { ascending: false }), supabase.from("personal_creator_fields").select("name").order("name"), supabase.from("personal_material_categories").select("name").order("name"), supabase.from("personal_used_materials").select("id,name,creator_id,category")]);
+        if (a.error || b.error || c.error || d.error || m.error)
+            setError([a.error?.message, b.error?.message, c.error?.message,d.error?.message,m.error?.message].filter(Boolean).join(" / "));
         else {
-            setCreators((a.data || []));
+            setCreators((a.data || [])); setMaterialCats((d.data || []).map(x=>x.name)); setMaterials(m.data || []);
             setRequests((b.data || []));
             setAreas((c.data || []).map(x => x.name));
             setError("");
@@ -278,7 +281,7 @@ export default function CreatorMemo() {
     useEffect(() => { void reload(); }, [reload]);
     const onTotalChange = useCallback((total) => setRequestDraft(v => v ? { ...v, paid_amount: total } : v), []);
     const creatorMap = useMemo(() => new Map(creators.map(c => [c.id, c])), [creators]);
-    const visibleCreators = creators.filter(c => (!favorites || c.favorite) && (area === "すべて" || c.fields.includes(area)) && [c.name, ...c.fields, c.memo].join(" ").toLowerCase().includes(search.toLowerCase()));
+    const visibleCreators = creators.filter(c => (kind === "request" ? c.is_request_creator || requests.some(r=>r.creator_id===c.id) : c.is_material_creator) && (!favorites || c.favorite) && (area === "すべて" || (kind === "request" ? c.fields : c.material_categories).includes(area)) && [c.name, ...c.fields, ...c.material_categories, c.memo].join(" ").toLowerCase().includes(search.toLowerCase()));
     const visibleRequests = requests.filter(r => (status === "すべて" || progressGroup(r.progress) === status) && [r.title, r.description, creatorMap.get(r.creator_id)?.name || ""].join(" ").toLowerCase().includes(search.toLowerCase()));
     async function saveCreator() {
         if (!supabase || !creatorDraft || busy)
@@ -287,9 +290,12 @@ export default function CreatorMemo() {
             setError("クリエイター名を入力してください。");
             return;
         }
+        if (!creatorDraft.is_request_creator && !creatorDraft.is_material_creator) { setError("分類を選択してください。"); return; }
+        if (!creatorDraft.is_request_creator && requests.some(r=>r.creator_id===creatorDraft.id)) { setError("依頼履歴があるため依頼クリエイターを解除できません。"); return; }
+        if (!creatorDraft.is_material_creator && materials.some(r=>r.creator_id===creatorDraft.id)) { setError("使用素材が紐づいているため汎用素材を解除できません。"); return; }
         setBusy(true);
         setError("");
-        const payload = { name: creatorDraft.name.trim(), fields: creatorDraft.fields, contacts: creatorDraft.contacts.filter(x => x.value.trim()).map(x => ({ label: x.label.trim(), value: x.value.trim() })), rate_note: creatorDraft.rate_note, memo: creatorDraft.memo, favorite: creatorDraft.favorite, drive_folder_url: creatorDraft.drive_folder_url };
+        const payload = { is_request_creator: creatorDraft.is_request_creator, is_material_creator: creatorDraft.is_material_creator, material_categories: creatorDraft.material_categories, terms_url: creatorDraft.terms_url || "", name: creatorDraft.name.trim(), fields: creatorDraft.fields, contacts: creatorDraft.contacts.filter(x => x.value.trim()).map(x => ({ label: x.label.trim(), value: x.value.trim() })), rate_note: creatorDraft.rate_note, memo: creatorDraft.memo, favorite: creatorDraft.favorite, drive_folder_url: creatorDraft.drive_folder_url };
         const result = creatorDraft.id ? await supabase.from("personal_creators").update(payload).eq("id", creatorDraft.id) : await supabase.from("personal_creators").insert(payload);
         setBusy(false);
         if (result.error) {
@@ -374,15 +380,13 @@ export default function CreatorMemo() {
     const count = (id) => requests.filter(r => r.creator_id === id).length;
     return h("section", { className: "space-y-5" },
         h("div", { className: "flex flex-wrap items-center justify-between gap-3" },
-            h("div", { className: "flex gap-2" },
-                h("button", { className: tab === "creators" ? primary : btn, onClick: () => { setTab("creators"); setSearch(""); } }, "\u30AF\u30EA\u30A8\u30A4\u30BF\u30FC\u4E00\u89A7"),
-                h("button", { className: tab === "requests" ? primary : btn, onClick: () => { setTab("requests"); setSearch(""); } }, "\u4F9D\u983C\u7BA1\u7406")),
+            tab === "creators" && h("div", { className: "flex gap-2" }, ...[["request","依頼クリエイター"],["general","汎用クリエイター"]].map(([k,label])=>h("button",{className:kind===k?primary:btn,onClick:()=>{setKind(k);setArea("すべて");setSearch("");}},label))),
             h("button", { className: primary, onClick: () => { setError(""); if (tab === "creators") {
-                    setCreatorDraft(blankCreator());
+                    setCreatorDraft({...blankCreator(),is_request_creator:kind==="request",is_material_creator:kind==="general",material_categories:[],terms_url:""});
                     setCreatorEditing(true);
                 }
                 else {
-                    setRequestDraft(blankRequest(creators[0]?.id || ""));
+                    setRequestDraft(blankRequest(creators.find(c=>c.is_request_creator)?.id || ""));
                     setRequestEditing(true);
                 } } }, tab === "creators" ? "クリエイター登録" : "新規依頼")),
         h("div", { className: "flex flex-wrap gap-3" },
@@ -390,7 +394,7 @@ export default function CreatorMemo() {
             tab === "creators" ? h(Fragment, null,
                 h("select", { className: input + " !mt-0 w-auto", value: area, onChange: e => setArea(e.target.value) },
                     h("option", null, "\u3059\u3079\u3066"),
-                    areas.map(a => h("option", { key: a }, a))),
+                    (kind==="request"?areas:materialCats).map(a => h("option", { key: a }, a))),
                 h("label", { className: "flex items-center gap-2 text-sm" },
                     h("input", { type: "checkbox", checked: favorites, onChange: e => setFavorites(e.target.checked) }),
                     "\u304A\u6C17\u306B\u5165\u308A\u306E\u307F")) : h("select", { className: input + " !mt-0 w-auto", value: status, onChange: e => setStatus(e.target.value) },
@@ -404,10 +408,10 @@ export default function CreatorMemo() {
                         h("div", { className: "flex items-start justify-between gap-2" },
                             h("strong", { className: "break-all" }, c.name),
                             h("span", null, c.favorite ? "★" : "")),
-                        h("p", { className: "mt-2 text-xs text-gray-500" }, c.fields.join(" / ")),
+                        h("p", { className: "mt-2 text-xs text-gray-500" }, (kind==="request"?c.fields:c.material_categories).join(" / ")),
                         h("p", { className: "mt-4 text-sm" },
-                            "\u4F9D\u983C\u5C65\u6B74 ",
-                            count(c.id),
+                            kind==="request"?"依頼履歴 ":"使用素材 ",
+                            kind==="request"?count(c.id):materials.filter(m=>m.creator_id===c.id).length,
                             "\u4EF6")),
                     h(CreatorAvatar, { creator: c, compact: true })))),
             visibleCreators.length === 0 && h("p", { className: "text-sm text-gray-500" }, "0\u4EF6")),
@@ -438,14 +442,18 @@ export default function CreatorMemo() {
                     h("label", { className: "block text-sm" },
                         "\u6D3B\u52D5\u540D",
                         h("input", { className: input, maxLength: 120, value: creatorDraft.name, onChange: e => setCreatorDraft(v => v && ({ ...v, name: e.target.value })) })),
-                    h("div", null,
+                    h("label",{className:"flex gap-2 text-sm"},h("input",{type:"checkbox",checked:creatorDraft.is_request_creator,onChange:e=>setCreatorDraft(v=>({...v,is_request_creator:e.target.checked}))}),"依頼クリエイター"),
+                    creatorDraft.is_request_creator && h("div", null,
                         h("p", { className: "text-sm" }, "\u62C5\u5F53\u5206\u91CE"),
                         h("div", { className: "mt-2 flex flex-wrap gap-3" }, areas.map(a => h("label", { key: a, className: "flex items-center gap-1 text-sm" },
                             h("input", { type: "checkbox", checked: creatorDraft.fields.includes(a), onChange: e => setCreatorDraft(v => v && ({ ...v, fields: e.target.checked ? [...v.fields, a] : v.fields.filter(x => x !== a) })) }),
                             a)))),
+                    h("label",{className:"flex gap-2 text-sm"},h("input",{type:"checkbox",checked:creatorDraft.is_material_creator,onChange:e=>setCreatorDraft(v=>({...v,is_material_creator:e.target.checked}))}),"汎用素材"),
+                    creatorDraft.is_material_creator && h("div",null,h("p",{className:"text-sm"},"汎用素材カテゴリー"),h("div",{className:"flex flex-wrap gap-3"},materialCats.map(a=>h("label",{key:a,className:"flex gap-1 text-sm"},h("input",{type:"checkbox",checked:creatorDraft.material_categories.includes(a),onChange:e=>setCreatorDraft(v=>({...v,material_categories:e.target.checked?[...v.material_categories,a]:v.material_categories.filter(x=>x!==a)}))}),a)))),
+                    h("label",{className:"block text-sm"},"共通利用規約URL",h("input",{className:input,type:"url",value:creatorDraft.terms_url||"",onChange:e=>setCreatorDraft(v=>({...v,terms_url:e.target.value}))})),
                     h("div", { className: "space-y-3" },
                         h("div", { className: "flex items-center justify-between gap-2" },
-                            h("h4", { className: "text-sm font-semibold" }, "SNS\u30FB\u4F9D\u983C\u30B5\u30A4\u30C8"),
+                            h("h4", { className: "text-sm font-semibold" }, "SNS・依頼・販売・配布サイト"),
                             h("button", { className: btn, type: "button", onClick: () => setCreatorDraft(v => v && ({ ...v, contacts: [...v.contacts, { label: "", value: "" }] })) }, "\u8FFD\u52A0")),
                         creatorDraft.contacts.map((c, i) => h("div", { key: i, className: "grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] items-end gap-2" },
                             h("label", { className: "min-w-0 text-xs text-gray-600" },
@@ -477,9 +485,9 @@ export default function CreatorMemo() {
                     h("div", { className: "flex items-start justify-between gap-4" },
                         h("div", { className: "min-w-0" },
                             h("h4", { className: "break-words text-xl font-semibold" }, creatorDraft.name),
-                            h("p", { className: "mt-1 text-sm text-gray-500" }, creatorDraft.fields.join(" / ") || "担当分野未設定"),
+                            h("p", { className: "mt-1 text-sm text-gray-500" }, [creatorDraft.is_request_creator?"依頼クリエイター："+creatorDraft.fields.join(" / "):null,creatorDraft.is_material_creator?"汎用素材："+creatorDraft.material_categories.join(" / "):null].filter(Boolean).join(" ｜ ")),
                     h("div", { className: "mt-2 space-y-1" },
-                        h("h4", { className: "font-semibold" }, "SNS\u30FB\u4F9D\u983C\u30B5\u30A4\u30C8"),
+                        h("h4", { className: "font-semibold" }, "SNS・依頼・販売・配布サイト"),
                         h("div", { className: "flex flex-wrap gap-2" }, creatorDraft.contacts.length ? creatorDraft.contacts.map((c, i) => /^https?:\/\//.test(c.value) ? h("a", { key: i, href: c.value, target: "_blank", rel: "noopener noreferrer", className: "rounded-full border border-gray-300 px-4 py-1.5 text-sm hover:bg-gray-50" }, c.label || "リンク") : h("span", { key: i, className: "rounded-full border border-gray-300 px-4 py-1.5 text-sm" }, c.label || "リンク")) : h("p", { className: "text-sm text-gray-500" }, "\u672A\u767B\u9332")))),
                         h(CreatorAvatar, { creator: creatorDraft })),
                     h("div", { className: "space-y-1" },
@@ -488,11 +496,12 @@ export default function CreatorMemo() {
                     h("div", { className: "space-y-1" },
                         h("h4", { className: "font-semibold" }, "\u5099\u8003"),
                         h("p", { className: "whitespace-pre-wrap text-sm" }, creatorDraft.memo || "—"))),
-                creatorDraft.id && !creatorEditing && h("div", { className: "space-y-2 border-t pt-4" },
+                creatorDraft.id && !creatorEditing && creatorDraft.is_material_creator && h("div",{className:"space-y-2 border-t pt-4"},h("h4",null,"使用素材"),creatorDraft.terms_url && h("a",{href:creatorDraft.terms_url,target:"_blank",rel:"noopener noreferrer"},"共通利用規約"),materials.filter(m=>m.creator_id===creatorDraft.id).map(m=>h("p",{key:m.id,className:"text-sm"},m.name," / ",m.category))),
+                creatorDraft.id && !creatorEditing && creatorDraft.is_request_creator && h("div", { className: "space-y-2 border-t pt-4" },
                     h("div", { className: "flex items-center justify-between" },
                         h("h4", { className: "font-semibold" }, "\u4F9D\u983C\u5C65\u6B74"),
-                        h("button", { className: primary, onClick: () => { const id = creatorDraft.id; setCreatorDraft(null); setTab("requests"); setRequestDraft(blankRequest(id)); setRequestEditing(true); } }, "\u4F9D\u983C\u8FFD\u52A0")),
-                    requests.filter(r => r.creator_id === creatorDraft.id).map(r => h("button", { key: r.id, className: "block w-full rounded-md border border-gray-200 p-3 text-left text-sm hover:bg-gray-50", onClick: () => { setCreatorDraft(null); setTab("requests"); setRequestDraft({ ...r }); setRequestEditing(false); } },
+                        h("button", { className: primary, onClick: () => { const id = creatorDraft.id; setCreatorDraft(null); setRequestDraft(blankRequest(id)); setRequestEditing(true); } }, "\u4F9D\u983C\u8FFD\u52A0")),
+                    requests.filter(r => r.creator_id === creatorDraft.id).map(r => h("button", { key: r.id, className: "block w-full rounded-md border border-gray-200 p-3 text-left text-sm hover:bg-gray-50", onClick: () => { setCreatorDraft(null); setRequestDraft({ ...r }); setRequestEditing(false); } },
                         r.title,
                         " / ",
                         progressLabel(r.progress)))),
@@ -510,7 +519,7 @@ export default function CreatorMemo() {
                         "\u62C5\u5F53\u30AF\u30EA\u30A8\u30A4\u30BF\u30FC",
                         h("select", { className: input, value: requestDraft.creator_id, onChange: e => setRequestDraft(v => v && ({ ...v, creator_id: e.target.value })) },
                             h("option", { value: "" }, "\u9078\u629E\u3057\u3066\u304F\u3060\u3055\u3044"),
-                            creators.map(c => h("option", { key: c.id, value: c.id }, c.name)))),
+                            creators.filter(c=>c.is_request_creator || c.id===requestDraft.creator_id).map(c => h("option", { key: c.id, value: c.id }, c.name)))),
                     h("label", { className: "block text-sm" },
                         "\u4F9D\u983C\u540D",
                         h("input", { className: input, maxLength: 200, value: requestDraft.title, onChange: e => setRequestDraft(v => v && ({ ...v, title: e.target.value })) })),

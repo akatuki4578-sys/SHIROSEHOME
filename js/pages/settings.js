@@ -240,11 +240,11 @@ export default function Settings({ data }) {
     if (section)
         return h("div", { className: "space-y-5" },
             h("button", { className: buttonClass, onClick: () => setSection(null) }, "\u8A2D\u5B9A\u4E00\u89A7\u306B\u623B\u308B"),
-            section === "types" ? h(EventTypeSettings, { data: data }) : section === "people" ? h(CatalogSettings, { table: "personal_stream_collaborators", title: "\u30B3\u30E9\u30DC\u76F8\u624B\u7BA1\u7406" }) : section === "creator-fields" ? h(CreatorFieldSettings, null) : h(InfoMemoCategorySettings, null));
+            section === "types" ? h(EventTypeSettings, { data: data }) : section === "people" ? h(CatalogSettings, { table: "personal_stream_collaborators", title: "\u30B3\u30E9\u30DC\u76F8\u624B\u7BA1\u7406" }) : section === "material-categories" ? h(CatalogSettings,{table:"personal_material_categories",title:"汎用素材カテゴリー管理"}) : section === "creator-fields" ? h(CreatorFieldSettings, null) : h(InfoMemoCategorySettings, null));
     return h("div", { className: "space-y-5" },
         h("section", { className: "rounded-xl border border-gray-200 bg-white p-4 sm:p-5" },
             h("h3", { className: "mb-4 font-semibold" }, "\u767B\u9332\u30C7\u30FC\u30BF\u7BA1\u7406"),
-            h("div", { className: "grid gap-2 sm:grid-cols-2" }, [["people", "コラボ相手管理"], ["creator-fields", "担当分野管理"], ["categories", "カテゴリー"]].map(([key, title]) => h("button", { key: key, className: "rounded-md border border-gray-200 bg-white px-3 py-2.5 text-left text-sm font-medium hover:border-gray-300 hover:bg-gray-50", onClick: () => setSection(key) }, title)))),
+            h("div", { className: "grid gap-2 sm:grid-cols-2" }, [["people", "コラボ相手管理"], ["creator-fields", "担当分野管理"], ["material-categories","汎用素材カテゴリー管理"], ["categories", "カテゴリー"]].map(([key, title]) => h("button", { key: key, className: "rounded-md border border-gray-200 bg-white px-3 py-2.5 text-left text-sm font-medium hover:border-gray-300 hover:bg-gray-50", onClick: () => setSection(key) }, title)))),
         h("section", { className: "rounded-xl border border-gray-200 bg-white p-4 sm:p-5" },
             h("h3", { className: "mb-4 font-semibold" }, "\u30AB\u30EC\u30F3\u30C0\u30FC\u8A2D\u5B9A"),
             h("button", { className: "w-full rounded-md border border-gray-200 bg-white px-3 py-2.5 text-left text-sm font-medium hover:border-gray-300 hover:bg-gray-50 sm:max-w-xs", onClick: () => setSection("types") }, "\u4E88\u5B9A\u306E\u7A2E\u985E\u7BA1\u7406")));

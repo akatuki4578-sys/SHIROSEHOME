@@ -1,7 +1,7 @@
 "use client";
 import { h, useCallback, useEffect, useMemo, useState } from "../core/runtime.js";
 import { supabase } from "../core/supabase.js";
-const empty = () => ({ name: "", category: "", creator: "", source_url: "", terms_url: "", storage_url: "", memo: "" });
+const empty = () => ({ name: "", category: "", creator: "", creator_id: null, source_url: "", terms_url: "", storage_url: "", memo: "" });
 const inputStyle = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm";
 const buttonStyle = "rounded-md border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-40";
 const isUrl = (value) => { if (!value.trim())
@@ -12,6 +12,8 @@ catch {
     return false;
 } };
 export default function Materials() {
+    const [creators,setCreators]=useState([]);
+    const [catalog,setCatalog]=useState([]);
     const [items, setItems] = useState([]);
     const [query, setQuery] = useState("");
     const [category, setCategory] = useState("");
@@ -27,12 +29,13 @@ export default function Materials() {
         }
         setLoading(true);
         const result = await supabase.from("personal_used_materials")
-            .select("id,name,category,creator,source_url,terms_url,storage_url,memo,created_at")
+            .select("id,name,category,creator,creator_id,source_url,terms_url,storage_url,memo,created_at")
             .order("created_at", { ascending: false });
-        if (result.error)
-            setError(result.error.message);
+        const [c,d]=await Promise.all([supabase.from("personal_creators").select("id,name,is_material_creator").eq("is_material_creator",true).order("name"),supabase.from("personal_material_categories").select("name").order("name")]);
+        if (result.error || c.error || d.error)
+            setError((result.error || c.error || d.error).message);
         else {
-            setItems((result.data ?? []));
+            setItems((result.data ?? [])); setCreators(c.data||[]);setCatalog((d.data||[]).map(x=>x.name));
             setError("");
         }
         setLoading(false);
@@ -40,9 +43,9 @@ export default function Materials() {
     useEffect(() => { void load(); }, [load]);
     const categories = useMemo(() => [...new Set(items.map(x => x.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ja")), [items]);
     const visible = useMemo(() => items.filter(x => {
-        const text = [x.name, x.category, x.creator, x.memo].join(" ").toLowerCase();
+        const text = [x.name, x.category, creators.find(c=>c.id===x.creator_id)?.name || x.creator, x.memo].join(" ").toLowerCase();
         return (!category || x.category === category) && text.includes(query.trim().toLowerCase());
-    }), [items, category, query]);
+    }), [items, category, query, creators]);
     async function save() {
         if (!supabase || !draft || busy)
             return;
@@ -57,7 +60,7 @@ export default function Materials() {
         setBusy(true);
         setError("");
         const payload = {
-            name: draft.name.trim(), category: draft.category.trim(), creator: draft.creator.trim(),
+            name: draft.name.trim(), category: draft.category.trim(), creator: (creators.find(c=>c.id===draft.creator_id)?.name || draft.creator || "").trim(), creator_id: draft.creator_id || null,
             source_url: draft.source_url.trim(), terms_url: draft.terms_url.trim(),
             storage_url: draft.storage_url.trim(), memo: draft.memo.trim(),
         };
@@ -102,9 +105,9 @@ export default function Materials() {
                     h("div", { className: "min-w-0" },
                         h("h3", { className: "break-words font-semibold" }, item.name),
                         item.category && h("p", { className: "mt-1 text-xs text-gray-500" }, item.category),
-                        item.creator && h("p", { className: "mt-2 text-sm" },
+                        (item.creator || item.creator_id) && h("p", { className: "mt-2 text-sm" },
                             "\u5236\u4F5C\u8005\uFF1A",
-                            item.creator)),
+                            creators.find(c=>c.id===item.creator_id)?.name || item.creator)),
                     h("div", { className: "flex shrink-0 gap-2" },
                         h("button", { type: "button", className: buttonStyle, onClick: () => { setError(""); setDraft({ ...item }); } }, "\u7DE8\u96C6"),
                         h("button", { type: "button", className: buttonStyle, disabled: busy, onClick: () => void remove(item) }, "\u524A\u9664"))),
@@ -118,10 +121,13 @@ export default function Materials() {
             h("div", { role: "dialog", "aria-modal": "true", "aria-labelledby": "material-editor-title", className: "max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl sm:p-6" },
                 h("h3", { id: "material-editor-title", className: "mb-4 font-semibold" }, draft.id ? "素材を編集" : "素材を登録"),
                 h("div", { className: "grid gap-4 sm:grid-cols-2" },
-                    [["name", "素材名"], ["category", "カテゴリー"], ["creator", "制作者"], ["source_url", "配布元URL"], ["terms_url", "利用規約URL"], ["storage_url", "保存先URL"]].map(([key, label]) => h("label", { key: key, className: "block text-sm" },
+                    [["name", "素材名"], ["source_url", "配布元URL"], ["terms_url", "利用規約URL"], ["storage_url", "保存先URL"]].map(([key, label]) => h("label", { key: key, className: "block text-sm" },
                         label,
                         key === "name" && "（必須）",
                         h("input", { className: inputStyle, type: key.endsWith("_url") ? "url" : "text", value: draft[key], onChange: e => setDraft(prev => prev ? { ...prev, [key]: e.target.value } : prev) }))),
+                    h("label",{className:"block text-sm"},"カテゴリー",h("select",{className:inputStyle,value:draft.category||"",onChange:e=>setDraft(v=>({...v,category:e.target.value}))},h("option",{value:""},"未設定"),[...new Set([...catalog,draft.category].filter(Boolean))].map(x=>h("option",{value:x,key:x},x)))),
+                    h("label",{className:"block text-sm"},"汎用クリエイター",h("select",{className:inputStyle,value:draft.creator_id||"",onChange:e=>setDraft(v=>({...v,creator_id:e.target.value||null}))},h("option",{value:""},"未紐づけ"),creators.map(c=>h("option",{key:c.id,value:c.id},c.name))),h("p",{className:"text-xs text-gray-500"},"新規登録はクリエイターメモから")),
+                    !draft.creator_id && h("label",{className:"block text-sm"},"制作者名（未紐づけ）",h("input",{className:inputStyle,value:draft.creator||"",onChange:e=>setDraft(v=>({...v,creator:e.target.value}))})),
                     h("label", { className: "block text-sm sm:col-span-2" },
                         "\u30E1\u30E2",
                         h("textarea", { rows: 4, className: inputStyle, value: draft.memo, onChange: e => setDraft(prev => prev ? { ...prev, memo: e.target.value } : prev) }))),
