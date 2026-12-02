@@ -4,9 +4,8 @@ import { supabase } from "../core/supabase.js";
 const field = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm";
 const secondary = "rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50";
 const primary = "rounded-lg bg-[#252525] px-4 py-2 text-sm text-white disabled:opacity-40";
-const blank = () => ({ title: "", body: "", category_id: null, favorite: false, tagsText: "", urlsText: "", imagesText: "" });
+const blank = () => ({ title: "", body: "", memo_type: "tips", author_name: "", favorite: false, urlsText: "", imagesText: "" });
 const lines = (value) => [...new Set(value.split(/\r?\n/).map(x => x.trim()).filter(Boolean))];
-const tags = (value) => [...new Set(value.split(/[,、\n]/).map(x => x.trim()).filter(Boolean))];
 const validUrls = (values) => values.every(x => { try {
     const u = new URL(x);
     return u.protocol === "https:" || u.protocol === "http:";
@@ -15,10 +14,9 @@ catch {
     return false;
 } });
 export default function InfoMemo() {
-    const [categories, setCategories] = useState([]);
     const [memos, setMemos] = useState([]);
     const [search, setSearch] = useState("");
-    const [filter, setFilter] = useState("all");
+    const [filter, setFilter] = useState("tips");
     const [favoritesOnly, setFavoritesOnly] = useState(false);
     const [selected, setSelected] = useState(null);
     const [draft, setDraft] = useState(null);
@@ -88,28 +86,20 @@ export default function InfoMemo() {
             return;
         }
         setLoading(true);
-        const [a, b] = await Promise.all([
-            supabase.from("personal_info_memo_categories").select("id,name").order("name"),
-            supabase.from("personal_info_memos").select("id,title,body,category_id,tags,source_urls,image_urls,favorite,updated_at").order("updated_at", { ascending: false }),
-        ]);
+        const b = await supabase.from("personal_info_memos").select("id,title,body,memo_type,author_name,source_urls,image_urls,favorite,updated_at").order("updated_at", { ascending: false });
         setLoading(false);
-        if (a.error || b.error) {
-            setError([a.error?.message, b.error?.message].filter(Boolean).join(" / "));
-            return;
-        }
-        setCategories((a.data ?? []));
+        if (b.error) { setError(b.error.message); return; }
         setMemos((b.data ?? []));
         setError("");
     }, []);
     useEffect(() => { void load(); void cleanupNotice(); }, [load]);
     const filtered = useMemo(() => memos.filter(m => {
-        const matchesCategory = filter === "all" || (filter === "none" ? !m.category_id : m.category_id === filter);
-        const matchesSearch = [m.title, m.body, ...m.tags].join(" ").toLocaleLowerCase().includes(search.toLocaleLowerCase());
+        const matchesCategory = m.memo_type === filter;
+        const matchesSearch = [m.title, m.body, m.author_name].join(" ").toLocaleLowerCase().includes(search.toLocaleLowerCase());
         return matchesCategory && matchesSearch && (!favoritesOnly || m.favorite);
     }), [memos, search, filter, favoritesOnly]);
     const current = memos.find(m => m.id === selected);
-    const categoryLabel = (id) => categories.find(c => c.id === id)?.name ?? "未分類";
-    const edit = (m) => { setDraft({ id: m.id, title: m.title, body: m.body, category_id: m.category_id, favorite: m.favorite, tagsText: m.tags.join("、"), urlsText: m.source_urls.join("\n"), imagesText: m.image_urls.join("\n") }); setError(""); };
+    const edit = (m) => { setDraft({ id: m.id, title: m.title, body: m.body, memo_type: m.memo_type, author_name: m.author_name, favorite: m.favorite, urlsText: m.source_urls.join("\n"), imagesText: m.image_urls.join("\n") }); setError(""); };
     async function save() {
         if (!supabase || !draft || busy)
             return;
@@ -143,7 +133,7 @@ export default function InfoMemo() {
                 return;
             }
         }
-        const payload = { title: draft.title.trim(), body: draft.body, category_id: draft.category_id || null, favorite: draft.favorite, tags: tags(draft.tagsText), source_urls: urls, image_urls: images };
+        const payload = { title: draft.title.trim(), body: draft.body, memo_type: draft.memo_type, author_name: draft.author_name.trim(), favorite: draft.favorite, source_urls: urls, image_urls: images };
         const result = draft.id
             ? await supabase.from("personal_info_memos").update(payload).eq("id", draft.id).select("id").single()
             : await supabase.from("personal_info_memos").insert(payload).select("id").single();
@@ -192,6 +182,7 @@ export default function InfoMemo() {
             setError(`メモは保存しましたが画像の完全削除が未完了です: ${cleanupError}`);
         setBusy(false);
         setPendingFiles([]);
+        setFilter(draft.memo_type);
         setSelected(memoId);
         setDraft(null);
         await load();
@@ -238,21 +229,7 @@ export default function InfoMemo() {
             h("p", null, error),
             h("button", { type: "button", className: "mt-2 rounded border border-red-300 px-3 py-1", disabled: busy, onClick: () => void cleanupNotice() }, "\u753B\u50CF\u524A\u9664\u3092\u518D\u8A66\u884C")),
         draft ? h("div", { className: "space-y-5 rounded-xl border bg-white p-5 sm:p-7" },
-            h("h3", { className: "text-lg font-semibold" }, draft.id ? "情報メモを編集" : "情報メモを新規登録"),
-            h("label", { className: "block text-sm" },
-                "\u30BF\u30A4\u30C8\u30EB",
-                h("input", { className: field, maxLength: 200, value: draft.title, onChange: e => setDraft({ ...draft, title: e.target.value }) })),
-            h("label", { className: "block text-sm" },
-                "\u30AB\u30C6\u30B4\u30EA",
-                h("select", { className: field, value: draft.category_id ?? "", onChange: e => setDraft({ ...draft, category_id: e.target.value || null }) },
-                    h("option", { value: "" }, "\u672A\u5206\u985E"),
-                    categories.map(c => h("option", { key: c.id, value: c.id }, c.name)))),
-            h("label", { className: "block text-sm" },
-                "\u672C\u6587",
-                h("textarea", { className: field, rows: 9, value: draft.body, onChange: e => setDraft({ ...draft, body: e.target.value }), placeholder: "\u3042\u3068\u3067\u8AAD\u307F\u8FD4\u3057\u305F\u3044\u5185\u5BB9\u3092\u307E\u3068\u3081\u308B" })),
-            h("label", { className: "block text-sm" },
-                "\u30BF\u30B0\uFF08\u30AB\u30F3\u30DE\u30FB\u8AAD\u70B9\u3067\u533A\u5207\u308B\uFF09",
-                h("input", { className: field, value: draft.tagsText, onChange: e => setDraft({ ...draft, tagsText: e.target.value }), placeholder: "OBS\u3001\u8A2D\u5B9A\u3001\u914D\u4FE1" })),
+            h("h3", { className: "text-lg font-semibold" }, draft.id ? "メモを編集" : "メモを新規登録"),
             h("label", { className: "block text-sm" },
                 "\u53C2\u8003URL\uFF081\u884C\u306B1\u4EF6\uFF09",
                 h("textarea", { className: field, rows: 3, value: draft.urlsText, onChange: e => setDraft({ ...draft, urlsText: e.target.value }), placeholder: "https://example.com/article" })),
@@ -282,11 +259,10 @@ export default function InfoMemo() {
                 h("button", { className: "ml-auto rounded-lg border border-red-200 px-4 py-2 text-sm text-red-700", onClick: () => void remove(current) }, "\u524A\u9664")),
             h("div", null,
                 h("p", { className: "mb-2 text-xs text-gray-500" },
-                    categoryLabel(current.category_id),
+                    current.memo_type === "tips" ? "豆知識" : "素材",
                     " \u30FB \u66F4\u65B0 ",
                     new Date(current.updated_at).toLocaleDateString("ja-JP")),
-                h("h3", { className: "text-xl font-semibold" }, current.title)),
-            current.tags.length > 0 && h("div", { className: "flex flex-wrap gap-2" }, current.tags.map(t => h("span", { key: t, className: "rounded bg-gray-100 px-2 py-1 text-xs" }, t))),
+                h("h3", { className: "text-xl font-semibold" }, current.title), current.author_name && h("p", {className:"text-sm text-gray-500"}, current.author_name)),
             h("p", { className: "whitespace-pre-wrap break-words text-sm leading-7" }, current.body || "本文は未登録です。"),
             current.source_urls.length > 0 && h("div", { className: "space-y-2" },
                 h("h4", { className: "font-medium" }, "\u53C2\u8003URL"),
@@ -299,10 +275,10 @@ export default function InfoMemo() {
             h("div", { className: "flex flex-wrap items-center justify-between gap-3" },
                 h("p", { className: "text-sm text-gray-500" }, "\u30CD\u30C3\u30C8\u3067\u898B\u3064\u3051\u305F\u60C5\u5831\u3084\u8C46\u77E5\u8B58\u3092\u4FDD\u5B58\u30FB\u6574\u7406"),
                 h("div", { className: "flex gap-2" },
-                    h("button", { className: primary, onClick: () => { setDraft(blank()); setPendingFiles([]); setError(""); } }, "\u65B0\u898F\u767B\u9332"))),
-            h("input", { "aria-label": "\u60C5\u5831\u30E1\u30E2\u3092\u691C\u7D22", className: field + " !mt-0", placeholder: "\u30BF\u30A4\u30C8\u30EB\u30FB\u672C\u6587\u30FB\u30BF\u30B0\u3092\u691C\u7D22", value: search, onChange: e => setSearch(e.target.value) }),
+                    h("button", { className: primary, onClick: () => { setDraft({...blank(), memo_type: filter}); setPendingFiles([]); setError(""); } }, "\u65B0\u898F\u767B\u9332"))),
+            h("input", { "aria-label": "\u60C5\u5831\u30E1\u30E2\u3092\u691C\u7D22", className: field + " !mt-0", placeholder: "タイトル・名前・メモで検索", value: search, onChange: e => setSearch(e.target.value) }),
             h("div", { className: "flex flex-wrap items-center gap-2" },
-                [{ id: "all", name: "すべて" }, ...categories, { id: "none", name: "未分類" }].map(c => h("button", { key: c.id, onClick: () => setFilter(c.id), className: `rounded-lg border px-3 py-2 text-sm ${filter === c.id ? "border-[#252525] bg-[#252525] text-white" : "border-gray-300 bg-white hover:bg-gray-50"}` }, c.name)),
+                [{ id: "tips", name: "豆知識" }, { id: "materials", name: "素材" }].map(c => h("button", { key: c.id, onClick: () => setFilter(c.id), className: `rounded-lg border px-3 py-2 text-sm ${filter === c.id ? "border-[#252525] bg-[#252525] text-white" : "border-gray-300 bg-white hover:bg-gray-50"}` }, c.name)),
                 h("label", { className: "ml-2 flex items-center gap-2 text-sm" },
                     h("input", { type: "checkbox", checked: favoritesOnly, onChange: e => setFavoritesOnly(e.target.checked) }),
                     "\u304A\u6C17\u306B\u5165\u308A\u306E\u307F")),
@@ -311,7 +287,6 @@ export default function InfoMemo() {
                     h("h3", { className: "font-semibold" },
                         m.favorite ? "★ " : "",
                         m.title),
-                    h("span", { className: "shrink-0 text-xs text-gray-500" }, categoryLabel(m.category_id))),
-                h("p", { className: "line-clamp-3 whitespace-pre-wrap text-sm text-gray-500" }, m.body || "本文なし"),
-                m.tags.length > 0 && h("p", { className: "mt-3 truncate text-xs text-gray-400" }, m.tags.join(" / ")))))));
+                    h("span", { className: "shrink-0 text-xs text-gray-500" }, m.author_name || "")),
+                h("p", { className: "line-clamp-3 whitespace-pre-wrap text-sm text-gray-500" }, m.body || "本文なし"))))));
 }
