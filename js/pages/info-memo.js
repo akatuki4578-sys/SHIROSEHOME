@@ -4,7 +4,10 @@ import { supabase } from "../core/supabase.js";
 const field = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm";
 const secondary = "rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50";
 const primary = "rounded-lg bg-[#252525] px-4 py-2 text-sm text-white disabled:opacity-40";
-const blank = () => ({ title: "", body: "", memo_type: "tips", author_name: "", favorite: false, urlsText: "", imagesText: "" });
+const types = {tips:"通常メモ",plan:"企画案",short:"ショート案",materials:"通常メモ"};
+const kinds = {plan:["個人企画","コラボ企画","事務所・グループ企画","その他"],short:["オリジナル","配信切り抜き","流行・トレンド","その他"]};
+const progresses = {plan:["アイデア","検討中","準備中","実施済み","保留"],short:["アイデア","制作予定","制作中","完成","投稿済み","保留"]};
+const blank = () => ({ title: "", body: "", memo_type: "tips", author_name: "", idea_kind:"", idea_progress:"", idea_date:"", favorite: false, urlsText: "", imagesText: "" });
 const lines = (value) => [...new Set(value.split(/\r?\n/).map(x => x.trim()).filter(Boolean))];
 const validUrls = (values) => values.every(x => { try {
     const u = new URL(x);
@@ -86,7 +89,7 @@ export default function InfoMemo() {
             return;
         }
         setLoading(true);
-        const b = await supabase.from("personal_info_memos").select("id,title,body,memo_type,author_name,source_urls,image_urls,favorite,updated_at").order("updated_at", { ascending: false });
+        const b = await supabase.from("personal_info_memos").select("id,title,body,memo_type,author_name,idea_kind,idea_progress,idea_date,source_urls,image_urls,favorite,updated_at").order("updated_at", { ascending: false });
         setLoading(false);
         if (b.error) { setError(b.error.message); return; }
         setMemos((b.data ?? []));
@@ -94,12 +97,12 @@ export default function InfoMemo() {
     }, []);
     useEffect(() => { void load(); void cleanupNotice(); }, [load]);
     const filtered = useMemo(() => memos.filter(m => {
-        const matchesCategory = m.memo_type === filter;
+        const matchesCategory = (m.memo_type === "materials" ? "tips" : m.memo_type) === filter;
         const matchesSearch = [m.title, m.body, m.author_name].join(" ").toLocaleLowerCase().includes(search.toLocaleLowerCase());
         return matchesCategory && matchesSearch && (!favoritesOnly || m.favorite);
     }), [memos, search, filter, favoritesOnly]);
     const current = memos.find(m => m.id === selected);
-    const edit = (m) => { setDraft({ id: m.id, title: m.title, body: m.body, memo_type: m.memo_type, author_name: m.author_name, favorite: m.favorite, urlsText: m.source_urls.join("\n"), imagesText: m.image_urls.join("\n") }); setError(""); };
+    const edit = (m) => { setDraft({ id: m.id, title: m.title, body: m.body, memo_type: m.memo_type === "materials" ? "tips" : m.memo_type, author_name: m.author_name, idea_kind:m.idea_kind||"", idea_progress:m.idea_progress||"", idea_date:m.idea_date||"", favorite: m.favorite, urlsText: m.source_urls.join("\n"), imagesText: m.image_urls.join("\n") }); setError(""); };
     async function save() {
         if (!supabase || !draft || busy)
             return;
@@ -133,7 +136,7 @@ export default function InfoMemo() {
                 return;
             }
         }
-        const payload = { title: draft.title.trim(), body: draft.body, memo_type: draft.memo_type, author_name: draft.author_name.trim(), favorite: draft.favorite, source_urls: urls, image_urls: images };
+        const payload = { title: draft.title.trim(), body: draft.body, memo_type: draft.memo_type, author_name: draft.author_name.trim(), idea_kind:draft.idea_kind, idea_progress:draft.idea_progress, idea_date:draft.idea_date||null, favorite: draft.favorite, source_urls: urls, image_urls: images };
         const result = draft.id
             ? await supabase.from("personal_info_memos").update(payload).eq("id", draft.id).select("id").single()
             : await supabase.from("personal_info_memos").insert(payload).select("id").single();
@@ -230,15 +233,14 @@ export default function InfoMemo() {
             h("button", { type: "button", className: "mt-2 rounded border border-red-300 px-3 py-1", disabled: busy, onClick: () => void cleanupNotice() }, "\u753B\u50CF\u524A\u9664\u3092\u518D\u8A66\u884C")),
         draft ? h("div", { className: "space-y-5 rounded-xl border bg-white p-5 sm:p-7" },
             h("h3", { className: "text-lg font-semibold" }, draft.id ? "メモを編集" : "メモを新規登録"),
-            h("label", { className: "block text-sm" }, "種類",
-                h("select", { className: field, value: draft.memo_type, onChange: e => setDraft({ ...draft, memo_type: e.target.value }) },
-                    h("option", { value: "tips" }, "豆知識"),
-                    h("option", { value: "materials" }, "素材"))),
             h("label", { className: "block text-sm" }, "タイトル（必須）",
                 h("input", { className: field, value: draft.title, maxLength: 200, onChange: e => setDraft({ ...draft, title: e.target.value }) })),
-            h("label", { className: "block text-sm" }, draft.memo_type === "tips" ? "投稿者名" : "クリエイター名",
+            draft.memo_type === "tips" && h("label", { className: "block text-sm" }, "投稿者名",
                 h("input", { className: field, value: draft.author_name, maxLength: 200, onChange: e => setDraft({ ...draft, author_name: e.target.value }) })),
-            h("label", { className: "block text-sm" }, "メモ",
+            kinds[draft.memo_type] && h("div",{className:"grid gap-3 sm:grid-cols-3"},
+                ...[["idea_kind","種類",kinds[draft.memo_type]],["idea_progress","進捗状況",progresses[draft.memo_type]]].map(([key,label,opts])=>h("label",{className:"block text-sm"},label,h("select",{className:field,value:draft[key],onChange:e=>setDraft(v=>({...v,[key]:e.target.value}))},h("option",{value:""},"未設定"),opts.map(x=>h("option",{value:x},x))))),
+                h("label",{className:"block text-sm"},draft.memo_type==="plan"?"実施予定日":"投稿予定日",h("input",{type:"date",className:field,value:draft.idea_date,onChange:e=>setDraft(v=>({...v,idea_date:e.target.value}))}))),
+            h("label", { className: "block text-sm" }, draft.memo_type==="plan"?"企画内容・進行方法":draft.memo_type==="short"?"内容・台本・構成メモ":"メモ",
                 h("textarea", { className: field, rows: 5, value: draft.body, onChange: e => setDraft({ ...draft, body: e.target.value }) })),
             h("label", { className: "block text-sm" },
                 "\u53C2\u8003URL\uFF081\u884C\u306B1\u4EF6\uFF09",
@@ -269,10 +271,11 @@ export default function InfoMemo() {
                 h("button", { className: "ml-auto rounded-lg border border-red-200 px-4 py-2 text-sm text-red-700", onClick: () => void remove(current) }, "\u524A\u9664")),
             h("div", null,
                 h("p", { className: "mb-2 text-xs text-gray-500" },
-                    current.memo_type === "tips" ? "豆知識" : "素材",
+                    types[current.memo_type],
                     " \u30FB \u66F4\u65B0 ",
                     new Date(current.updated_at).toLocaleDateString("ja-JP")),
                 h("h3", { className: "text-xl font-semibold" }, current.title), current.author_name && h("p", {className:"text-sm text-gray-500"}, current.author_name)),
+            kinds[current.memo_type] && h("p",{className:"text-sm text-gray-600"},[current.idea_kind,current.idea_progress,current.idea_date].filter(Boolean).join(" / ")),
             h("p", { className: "whitespace-pre-wrap break-words text-sm leading-7" }, current.body || "本文は未登録です。"),
             current.source_urls.length > 0 && h("div", { className: "space-y-2" },
                 h("h4", { className: "font-medium" }, "\u53C2\u8003URL"),
@@ -285,10 +288,10 @@ export default function InfoMemo() {
             h("div", { className: "flex flex-wrap items-center justify-between gap-3" },
                 h("p", { className: "text-sm text-gray-500" }, "\u30CD\u30C3\u30C8\u3067\u898B\u3064\u3051\u305F\u60C5\u5831\u3084\u8C46\u77E5\u8B58\u3092\u4FDD\u5B58\u30FB\u6574\u7406"),
                 h("div", { className: "flex gap-2" },
-                    h("button", { className: primary, onClick: () => { setDraft({...blank(), memo_type: filter}); setPendingFiles([]); setError(""); } }, "\u65B0\u898F\u767B\u9332"))),
+                    h("button", { className: primary, onClick: () => { setDraft({...blank(), memo_type: filter, idea_progress:filter==="tips"?"":"アイデア"}); setPendingFiles([]); setError(""); } }, "\u65B0\u898F\u767B\u9332"))),
             h("input", { "aria-label": "\u60C5\u5831\u30E1\u30E2\u3092\u691C\u7D22", className: field + " !mt-0", placeholder: "タイトル・名前・メモで検索", value: search, onChange: e => setSearch(e.target.value) }),
             h("div", { className: "flex flex-wrap items-center gap-2" },
-                [{ id: "tips", name: "豆知識" }, { id: "materials", name: "素材" }].map(c => h("button", { key: c.id, onClick: () => setFilter(c.id), className: `rounded-lg border px-3 py-2 text-sm ${filter === c.id ? "border-[#252525] bg-[#252525] text-white" : "border-gray-300 bg-white hover:bg-gray-50"}` }, c.name)),
+                [{ id: "tips", name: "通常メモ" }, { id: "plan", name: "企画案" }, { id: "short", name: "ショート案" }].map(c => h("button", { key: c.id, onClick: () => setFilter(c.id), className: `rounded-lg border px-3 py-2 text-sm ${filter === c.id ? "border-[#252525] bg-[#252525] text-white" : "border-gray-300 bg-white hover:bg-gray-50"}` }, c.name)),
                 h("label", { className: "ml-2 flex items-center gap-2 text-sm" },
                     h("input", { type: "checkbox", checked: favoritesOnly, onChange: e => setFavoritesOnly(e.target.checked) }),
                     "\u304A\u6C17\u306B\u5165\u308A\u306E\u307F")),
@@ -297,6 +300,6 @@ export default function InfoMemo() {
                     h("h3", { className: "font-semibold" },
                         m.favorite ? "★ " : "",
                         m.title),
-                    h("span", { className: "shrink-0 text-xs text-gray-500" }, m.author_name || "")),
+                    h("span", { className: "shrink-0 text-xs text-gray-500" }, m.idea_progress || m.author_name || "")),
                 h("p", { className: "line-clamp-3 whitespace-pre-wrap text-sm text-gray-500" }, m.body || "本文なし"))))));
 }

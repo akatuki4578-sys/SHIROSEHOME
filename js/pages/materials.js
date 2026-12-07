@@ -1,7 +1,7 @@
 "use client";
 import { h, useCallback, useEffect, useMemo, useState } from "../core/runtime.js";
 import { supabase } from "../core/supabase.js";
-const empty = () => ({ name: "", category: "", creator: "", creator_id: null, source_url: "", terms_url: "", storage_url: "", memo: "" });
+const empty = () => ({ name: "", category: "", creator: "", creator_id: null, source_url: "", terms_url: "", storage_url: "", memo: "", status:"owned", amount:null });
 const inputStyle = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm";
 const buttonStyle = "rounded-md border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-40";
 const isUrl = (value) => { if (!value.trim())
@@ -11,7 +11,8 @@ const isUrl = (value) => { if (!value.trim())
 catch {
     return false;
 } };
-export default function Materials() {
+export default function Materials({openCreator}) {
+    const [tab,setTab]=useState("wanted");
     const [creators,setCreators]=useState([]);
     const [catalog,setCatalog]=useState([]);
     const [items, setItems] = useState([]);
@@ -29,7 +30,7 @@ export default function Materials() {
         }
         setLoading(true);
         const result = await supabase.from("personal_used_materials")
-            .select("id,name,category,creator,creator_id,source_url,terms_url,storage_url,memo,created_at")
+            .select("id,name,category,creator,creator_id,source_url,terms_url,storage_url,memo,status,amount,created_at")
             .order("created_at", { ascending: false });
         const [c,d]=await Promise.all([supabase.from("personal_creators").select("id,name,is_material_creator").eq("is_material_creator",true).order("name"),supabase.from("personal_material_categories").select("name").order("name")]);
         if (result.error || c.error || d.error)
@@ -44,8 +45,8 @@ export default function Materials() {
     const categories = useMemo(() => [...new Set(items.map(x => x.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ja")), [items]);
     const visible = useMemo(() => items.filter(x => {
         const text = [x.name, x.category, creators.find(c=>c.id===x.creator_id)?.name || x.creator, x.memo].join(" ").toLowerCase();
-        return (!category || x.category === category) && text.includes(query.trim().toLowerCase());
-    }), [items, category, query, creators]);
+        return x.status===tab && (!category || x.category === category) && text.includes(query.trim().toLowerCase());
+    }), [items, category, query, creators, tab]);
     async function save() {
         if (!supabase || !draft || busy)
             return;
@@ -57,10 +58,11 @@ export default function Materials() {
             setError("URLはhttp://またはhttps://から入力してください。");
             return;
         }
+        if (draft.amount !== null && draft.amount !== "" && (!Number.isSafeInteger(Number(draft.amount)) || Number(draft.amount)<0 || Number(draft.amount)>1000000000000)) {setError("金額は0以上の整数で入力してください。");return;}
         setBusy(true);
         setError("");
         const payload = {
-            name: draft.name.trim(), category: draft.category.trim(), creator: (creators.find(c=>c.id===draft.creator_id)?.name || draft.creator || "").trim(), creator_id: draft.creator_id || null,
+            status:draft.status, amount:draft.amount===null||draft.amount===""?null:Number(draft.amount), name: draft.name.trim(), category: draft.category.trim(), creator: (creators.find(c=>c.id===draft.creator_id)?.name || draft.creator || "").trim(), creator_id: draft.creator_id || null,
             source_url: draft.source_url.trim(), terms_url: draft.terms_url.trim(),
             storage_url: draft.storage_url.trim(), memo: draft.memo.trim(),
         };
@@ -72,6 +74,7 @@ export default function Materials() {
             setError(result.error.message);
             return;
         }
+        setTab(draft.status);
         setDraft(null);
         await load();
     }
@@ -92,7 +95,9 @@ export default function Materials() {
     return h("section", { className: "space-y-5" },
         h("div", { className: "flex flex-wrap items-center justify-between gap-3" },
             h("p", { className: "text-sm text-gray-500" }, "\u914D\u4FE1\u306A\u3069\u3067\u4F7F\u7528\u3059\u308B\u7D20\u6750\u306E\u914D\u5E03\u5143\u30FB\u5229\u7528\u898F\u7D04\u30FB\u4FDD\u5B58\u5148\u3092\u7BA1\u7406\u3057\u307E\u3059\u3002"),
-            h("button", { type: "button", onClick: () => { setError(""); setDraft(empty()); }, className: "rounded-md bg-[#252525] px-4 py-2 text-sm text-white" }, "\u7D20\u6750\u3092\u767B\u9332")),
+            h("button", { type: "button", onClick: () => { setError(""); setDraft({...empty(),status:tab}); }, className: "rounded-md bg-[#252525] px-4 py-2 text-sm text-white" }, "\u7D20\u6750\u3092\u767B\u9332")),
+        h("div",{className:"flex gap-2"},...[ ["wanted","チェック素材"],["owned","使用素材"] ].map(([k,label])=>h("button",{className:tab===k?"rounded-md bg-[#252525] px-4 py-2 text-sm text-white":buttonStyle,onClick:()=>{setTab(k);setCategory("");}},label))),
+        h("p",{className:"text-sm"},tab==="wanted"?"購入予定合計：":"購入金額合計：",items.filter(x=>x.status===tab).reduce((a,x)=>a+Number(x.amount||0),0).toLocaleString("ja-JP"),"円（未入力 ",items.filter(x=>x.status===tab&&x.amount==null).length,"件）"),
         h("div", { className: "grid gap-2 sm:grid-cols-[minmax(0,1fr)_220px]" },
             h("input", { "aria-label": "\u7D20\u6750\u3092\u691C\u7D22", placeholder: "\u7D20\u6750\u540D\u30FB\u5236\u4F5C\u8005\u306A\u3069\u3067\u691C\u7D22", className: inputStyle + " !mt-0", value: query, onChange: e => setQuery(e.target.value) }),
             h("select", { "aria-label": "\u30AB\u30C6\u30B4\u30EA\u30FC\u3067\u7D5E\u308A\u8FBC\u307F", className: inputStyle + " !mt-0", value: category, onChange: e => setCategory(e.target.value) },
@@ -111,6 +116,9 @@ export default function Materials() {
                     h("div", { className: "flex shrink-0 gap-2" },
                         h("button", { type: "button", className: buttonStyle, onClick: () => { setError(""); setDraft({ ...item }); } }, "\u7DE8\u96C6"),
                         h("button", { type: "button", className: buttonStyle, disabled: busy, onClick: () => void remove(item) }, "\u524A\u9664"))),
+                h("p",{className:"mt-2 text-sm"},item.amount==null?"金額未入力":Number(item.amount)===0?"無料":Number(item.amount).toLocaleString("ja-JP")+"円"),
+                item.creator_id && h("button",{className:buttonStyle,onClick:()=>openCreator?.(item.creator_id)},"クリエイター詳細"),
+                item.status==="wanted" && h("button",{className:buttonStyle,onClick:()=>setDraft({...item,status:"owned"})},"使用素材へ移動"),
                 item.memo && h("p", { className: "mt-3 whitespace-pre-wrap break-words text-sm text-gray-600" }, item.memo),
                 h("div", { className: "mt-4 flex flex-wrap gap-2" },
                     link(item.source_url, "配布元"),
@@ -121,6 +129,8 @@ export default function Materials() {
             h("div", { role: "dialog", "aria-modal": "true", "aria-labelledby": "material-editor-title", className: "max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl sm:p-6" },
                 h("h3", { id: "material-editor-title", className: "mb-4 font-semibold" }, draft.id ? "素材を編集" : "素材を登録"),
                 h("div", { className: "grid gap-4 sm:grid-cols-2" },
+                    h("label",{className:"block text-sm"},"登録先",h("select",{className:inputStyle,value:draft.status,onChange:e=>setDraft(v=>({...v,status:e.target.value}))},h("option",{value:"wanted"},"チェック素材"),h("option",{value:"owned"},"使用素材"))),
+                    h("label",{className:"block text-sm"},draft.status==="wanted"?"購入予定金額（円）":"購入金額（円）",h("input",{className:inputStyle,type:"number",min:0,step:1,value:draft.amount??"",onChange:e=>setDraft(v=>({...v,amount:e.target.value}))})),
                     [["name", "素材名"], ["source_url", "配布元URL"], ["terms_url", "利用規約URL"], ["storage_url", "保存先URL"]].map(([key, label]) => h("label", { key: key, className: "block text-sm" },
                         label,
                         key === "name" && "（必須）",

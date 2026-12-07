@@ -245,7 +245,7 @@ function validDriveUrl(value) { try {
 catch {
     return false;
 } }
-export default function CreatorMemo({ mode = "creators", openRequests }) {
+export default function CreatorMemo({ mode = "creators", openRequests, focusedCreator, clearCreator }) {
     const [tab, setTab] = useState(mode);
     const [kind,setKind] = useState("request");
     const [materialCats,setMaterialCats] = useState([]);
@@ -267,7 +267,7 @@ export default function CreatorMemo({ mode = "creators", openRequests }) {
     const reload = useCallback(async () => {
         if (!supabase)
             return;
-        const [a, b, c, d, m] = await Promise.all([supabase.from("personal_creators").select("*").order("name"), supabase.from("personal_creator_requests").select("*").order("created_at", { ascending: false }), supabase.from("personal_creator_fields").select("name").order("name"), supabase.from("personal_material_categories").select("name").order("name"), supabase.from("personal_used_materials").select("id,name,creator_id,category")]);
+        const [a, b, c, d, m] = await Promise.all([supabase.from("personal_creators").select("*").order("name"), supabase.from("personal_creator_requests").select("*").order("created_at", { ascending: false }), supabase.from("personal_creator_fields").select("name").order("name"), supabase.from("personal_material_categories").select("name").order("name"), supabase.from("personal_used_materials").select("id,name,creator_id,category,status,amount")]);
         if (a.error || b.error || c.error || d.error || m.error)
             setError([a.error?.message, b.error?.message, c.error?.message,d.error?.message,m.error?.message].filter(Boolean).join(" / "));
         else {
@@ -281,6 +281,7 @@ export default function CreatorMemo({ mode = "creators", openRequests }) {
     useEffect(() => { void reload(); }, [reload]);
     const onTotalChange = useCallback((total) => setRequestDraft(v => v ? { ...v, paid_amount: total } : v), []);
     const creatorMap = useMemo(() => new Map(creators.map(c => [c.id, c])), [creators]);
+    useEffect(()=>{const c=creators.find(x=>x.id===focusedCreator);if(c){setKind("general");setCreatorDraft(structuredClone(c));setCreatorEditing(false);clearCreator?.();}},[creators,focusedCreator,clearCreator]);
     const visibleCreators = creators.filter(c => (kind === "request" ? c.is_request_creator || requests.some(r=>r.creator_id===c.id) : c.is_material_creator) && (!favorites || c.favorite) && (area === "すべて" || (kind === "request" ? c.fields : c.material_categories).includes(area)) && [c.name, ...c.fields, ...c.material_categories, c.memo].join(" ").toLowerCase().includes(search.toLowerCase()));
     const visibleRequests = requests.filter(r => (status === "すべて" || progressGroup(r.progress) === status) && [r.title, r.description, creatorMap.get(r.creator_id)?.name || ""].join(" ").toLowerCase().includes(search.toLowerCase()));
     async function saveCreator() {
@@ -496,7 +497,7 @@ export default function CreatorMemo({ mode = "creators", openRequests }) {
                     h("div", { className: "space-y-1" },
                         h("h4", { className: "font-semibold" }, "\u5099\u8003"),
                         h("p", { className: "whitespace-pre-wrap text-sm" }, creatorDraft.memo || "—"))),
-                creatorDraft.id && !creatorEditing && creatorDraft.is_material_creator && h("div",{className:"space-y-2 border-t pt-4"},h("h4",null,"使用素材"),creatorDraft.terms_url && h("a",{href:creatorDraft.terms_url,target:"_blank",rel:"noopener noreferrer"},"共通利用規約"),materials.filter(m=>m.creator_id===creatorDraft.id).map(m=>h("p",{key:m.id,className:"text-sm"},m.name," / ",m.category))),
+                creatorDraft.id && !creatorEditing && creatorDraft.is_material_creator && h("div",{className:"space-y-2 border-t pt-4"},h("h4",null,"使用素材"),creatorDraft.terms_url && h("a",{href:creatorDraft.terms_url,target:"_blank",rel:"noopener noreferrer"},"共通利用規約"),["wanted","owned"].map(status=>{const list=materials.filter(m=>m.creator_id===creatorDraft.id&&m.status===status);return h("div",{key:status,className:"space-y-2"},h("h4",{className:"font-medium"},status==="wanted"?"チェック素材":"使用素材","（",list.length,"件）"),list.map(m=>h("p",{key:m.id,className:"text-sm"},m.name," / ",m.category," / ",m.amount==null?"未入力":Number(m.amount).toLocaleString("ja-JP")+"円")),h("p",{className:"text-sm"},"合計：",list.reduce((a,m)=>a+Number(m.amount||0),0).toLocaleString("ja-JP"),"円（未入力 ",list.filter(m=>m.amount==null).length,"件）"));})),
                 creatorDraft.id && !creatorEditing && creatorDraft.is_request_creator && h("div", { className: "space-y-2 border-t pt-4" },
                     h("div", { className: "flex items-center justify-between" },
                         h("h4", { className: "font-semibold" }, "\u4F9D\u983C\u5C65\u6B74"),

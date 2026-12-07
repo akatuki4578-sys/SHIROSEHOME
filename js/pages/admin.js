@@ -12,6 +12,8 @@ import Materials from "./materials.js";
 const menus = ["ホーム", "配信管理", "クリエイターメモ", "依頼管理", "使用素材", "ゲーム管理", "メモ", "各種設定"];
 function AdminDashboard() {
     const [active, setActive] = useState("ホーム");
+    const [creatorFocus,setCreatorFocus]=useState(null);
+    const clearCreator=useCallback(()=>setCreatorFocus(null),[]);
     const [focus, setFocus] = useState(null);
     const data = useActivityData();
     const router = useRouter();
@@ -28,7 +30,7 @@ function AdminDashboard() {
         h("main", { className: "w-full min-w-0 flex-1 p-5 md:p-10" },
             h("header", { className: "mb-8 border-b border-[#e5e5e2] pb-6" },
                 h("h2", { className: "text-2xl font-semibold" }, active)),
-            active === "ホーム" ? h(Home, { data: data, openStream: openStream }) : active === "配信管理" ? h(StreamManager, { data: data, focusedId: focus, clearFocus: clearFocus }) : active === "各種設定" ? h(Settings, { data: data }) : active === "ゲーム管理" ? h(GameLibrary, {data, openStream}) : active === "メモ" ? h(InfoMemo, null) : active === "使用素材" ? h(Materials, null) : active === "依頼管理" ? h(CreatorMemo, {key:"requests",mode:"requests"}) : h(CreatorMemo, {key:"creators",mode:"creators"}),
+            active === "ホーム" ? h(Home, { data: data, openStream: openStream }) : active === "配信管理" ? h(StreamManager, { data: data, focusedId: focus, clearFocus: clearFocus }) : active === "各種設定" ? h(Settings, { data: data }) : active === "ゲーム管理" ? h(GameLibrary, {data, openStream}) : active === "メモ" ? h(InfoMemo, null) : active === "使用素材" ? h(Materials, {openCreator:id=>{setCreatorFocus(id);setActive("クリエイターメモ");}}) : active === "依頼管理" ? h(CreatorMemo, {key:"requests",mode:"requests"}) : h(CreatorMemo, {key:"creators",mode:"creators",focusedCreator:creatorFocus,clearCreator}),
             data.error && active !== "ホーム" && h("p", { role: "alert", className: "mt-4 text-sm text-red-700" }, data.error)));
 }
 export default function AdminPage() {
