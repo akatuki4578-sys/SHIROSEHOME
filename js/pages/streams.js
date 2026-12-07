@@ -10,32 +10,6 @@ const localDateTime = (value) => {
         return "";
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
-const parseTimestamp = (value) => {
-    const parts = value.trim().split(":");
-    if (!parts.length || parts.length > 3 || parts.some(p => !/^\d+$/.test(p)))
-        return null;
-    const n = parts.map(Number);
-    if (n.some(x => !Number.isSafeInteger(x)))
-        return null;
-    if (n.length > 1 && n.slice(1).some(x => x > 59))
-        return null;
-    return n.reduce((total, v) => total * 60 + v, 0);
-};
-// 数字だけ入力した場合は右から秒・分・時間の順に区切る。
-const formatClipTimeInput = (value) => {
-    const digits = value.replace(/\D/g, "").slice(0, 8);
-    if (!digits)
-        return "";
-    if (digits.length <= 2)
-        return digits;
-    if (digits.length <= 4)
-        return `${digits.slice(0, -2)}:${digits.slice(-2)}`;
-    return `${digits.slice(0, -4)}:${digits.slice(-4, -2)}:${digits.slice(-2)}`;
-};
-const timestampLabel = (seconds) => {
-    const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), sec = seconds % 60;
-    return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
-};
 const youtubeVideoId = (value) => {
     try {
         const u = new URL(value);
@@ -101,17 +75,12 @@ export default function StreamManager({ data, focusedId, clearFocus }) {
     const [peopleDraft, setPeopleDraft] = useState([]);
     const [fetchingYoutube, setFetchingYoutube] = useState(false);
     const [youtubeMessage, setYoutubeMessage] = useState("");
-    const [clips, setClips] = useState([]);
-    const [clipTime, setClipTime] = useState("");
+    const [shorts, setShorts] = useState([]);
+    const [shortError, setShortError] = useState("");
+    const [shortLoading, setShortLoading] = useState(true);
     const [newGameName, setNewGameName] = useState("");
     const [newPersonName, setNewPersonName] = useState("");
     const [addingCatalog, setAddingCatalog] = useState(null);
-    const [clipNote, setClipNote] = useState("");
-    const [editingClipId, setEditingClipId] = useState(null);
-    const [editClipTime, setEditClipTime] = useState("");
-    const [editClipNote, setEditClipNote] = useState("");
-    const [clipError, setClipError] = useState("");
-    const [clipsLoading, setClipsLoading] = useState(false);
     const streamMap = useMemo(() => new Map(streams.map(s => [s.calendar_event_id, s])), [streams]);
     const typeMap = useMemo(() => new Map(types.map(t => [t.id, t])), [types]);
     const streamEvents = useMemo(() => events.filter(e => isStreamType(typeMap.get(e.category_id))).sort((a, b) => b.event_date.localeCompare(a.event_date)), [events, typeMap]);
@@ -135,25 +104,14 @@ export default function StreamManager({ data, focusedId, clearFocus }) {
         setPeopleDraft(splitPeople(found?.collaborators ?? null));
         setError("");
     }, [selected, streams]);
-    useEffect(() => {
-        let alive = true;
-        setClips([]);
-        setClipError("");
-        const stream = streams.find(s => s.calendar_event_id === selected);
-        if (!supabase || !stream)
-            return;
-        setClipsLoading(true);
-        void supabase.from("personal_stream_clips").select("id,stream_id,timestamp_seconds,note").eq("stream_id", stream.id).order("timestamp_seconds").then(({ data, error }) => {
-            if (!alive)
-                return;
-            setClipsLoading(false);
-            if (error)
-                setClipError(error.message);
-            else
-                setClips((data || []));
-        });
-        return () => { alive = false; };
-    }, [selected, streams]);
+    const reloadShorts = useCallback(async () => {
+        setShortLoading(true);
+        const {data,error} = await supabase.from("personal_stream_shorts").select("*").order("created_at");
+        setShortError(error?.message || "");
+        setShorts(error ? [] : data || []);
+        setShortLoading(false);
+    }, []);
+    useEffect(() => { if (supabase) void reloadShorts(); }, [reloadShorts, streams]);
     const event = events.find(e => e.id === selected);
     useEffect(() => { setEventDraft(event ? {...event,title:streamMap.get(event.id)?.youtube_title || event.title,notes:event.notes ?? streamMap.get(event.id)?.private_notes ?? "",start_time:event.start_time?.slice(0,5)||""} : null); }, [event]);
     const videoId = youtubeVideoId(form?.youtube_url || "");
@@ -260,17 +218,10 @@ export default function StreamManager({ data, focusedId, clearFocus }) {
         requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "smooth" }));
     }
     async function deleteStream() {
-        if (!supabase || !event || !form || busy || !window.confirm("この配信とカレンダーの予定、切り抜きメモを削除しますか？"))
+        if (!supabase || !event || !form || busy || !window.confirm("この配信とカレンダーの予定、関連ショートの紐づけを削除しますか？"))
             return;
         setBusy(true);
         setError("");
-        // 削除はDBの外部キー CASCADE に依存しないよう、子から順に処理する。
-        const clipsResult = await supabase.from("personal_stream_clips").delete().eq("stream_id", form.id);
-        if (clipsResult.error) {
-            setError(clipsResult.error.message);
-            setBusy(false);
-            return;
-        }
         const streamResult = await supabase.from("personal_streams").delete().eq("id", form.id);
         if (streamResult.error) {
             setError(streamResult.error.message);
@@ -323,70 +274,6 @@ export default function StreamManager({ data, focusedId, clearFocus }) {
             setNewPersonName("");
         }
         setAddingCatalog(null);
-    }
-    async function addClip() {
-        if (!supabase || !form || busy)
-            return;
-        const seconds = parseTimestamp(clipTime);
-        if (seconds === null) {
-            setClipError("時間を確認してください（例：123 → 1:23、10203 → 1:02:03）。");
-            return;
-        }
-        setBusy(true);
-        setClipError("");
-        const r = await supabase.from("personal_stream_clips").insert({ stream_id: form.id, timestamp_seconds: seconds, note: clipNote.trim() }).select("id,stream_id,timestamp_seconds,note").single();
-        setBusy(false);
-        if (r.error) {
-            setClipError(r.error.message);
-            return;
-        }
-        setClips(old => [...old, r.data].sort((a, b) => a.timestamp_seconds - b.timestamp_seconds));
-        setClipTime("");
-        setClipNote("");
-    }
-    function startEditClip(clip) {
-        setEditingClipId(clip.id);
-        setEditClipTime(timestampLabel(clip.timestamp_seconds));
-        setEditClipNote(clip.note);
-        setClipError("");
-    }
-    async function saveEditedClip() {
-        if (!supabase || !form || !editingClipId || busy)
-            return;
-        const seconds = parseTimestamp(editClipTime);
-        if (seconds === null) {
-            setClipError("タイムスタンプを確認してください。");
-            return;
-        }
-        setBusy(true);
-        setClipError("");
-        const result = await supabase.from("personal_stream_clips")
-            .update({ timestamp_seconds: seconds, note: editClipNote.trim() })
-            .eq("id", editingClipId).eq("stream_id", form.id)
-            .select("id,stream_id,timestamp_seconds,note").single();
-        setBusy(false);
-        if (result.error) {
-            setClipError(result.error.message);
-            return;
-        }
-        setClips(old => old.map(c => c.id === editingClipId ? result.data : c)
-            .sort((a, b) => a.timestamp_seconds - b.timestamp_seconds || a.id.localeCompare(b.id)));
-        setEditingClipId(null);
-    }
-    async function deleteClip(id) {
-        if (!supabase || busy || !window.confirm("切り抜きメモを削除しますか？"))
-            return;
-        setBusy(true);
-        setClipError("");
-        const r = await supabase.from("personal_stream_clips").delete().eq("id", id);
-        setBusy(false);
-        if (r.error)
-            setClipError(r.error.message);
-        else {
-            setClips(old => old.filter(c => c.id !== id));
-            if (editingClipId === id)
-                setEditingClipId(null);
-        }
     }
     return h(Fragment, null,
         creating && h("div", { className: "fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4", onMouseDown: e => { if (e.target === e.currentTarget && !busy)
@@ -449,6 +336,7 @@ export default function StreamManager({ data, focusedId, clearFocus }) {
                                         e.start_time?.slice(0, 5)),
                                     h("span", null, stream?.status === "completed" ? "終了" : stream?.status === "live" ? "配信中" : "予定")),
                                 h("span", { className: "block line-clamp-2 font-medium" }, e.title.trim() || stream?.youtube_title || displayEventTitle(e, typeMap.get(e.category_id))),
+                                h("span", {className:"block text-xs text-gray-500"}, shortLoading || shortError ? "関連ショート：確認中" : `関連ショート：${shorts.filter(x=>x.stream_id===stream?.id).length}件`),
                                 stream?.game_id && h("span", { className: "block truncate text-xs text-gray-500" }, catalog.games.find(g => g.id === stream.game_id)?.name || "ゲーム情報読み込み中")));
                     }),
                     filtered.length === 0 && h("p", { className: "col-span-full py-8 text-center text-sm text-gray-500" }, "0\u4EF6"))),
@@ -515,28 +403,46 @@ export default function StreamManager({ data, focusedId, clearFocus }) {
                     h("button", { className: "rounded-lg bg-[#252525] px-5 py-2 text-sm text-white disabled:opacity-40", disabled: busy || fetchingYoutube, onClick: () => void save() }, busy ? "保存中" : "保存"),
                     h("button", { className: "ml-auto rounded-lg border border-red-200 px-4 py-2 text-sm text-red-700 disabled:opacity-40", disabled: busy, onClick: () => void deleteStream() }, "\u914D\u4FE1\u3092\u524A\u9664"),
                     error && h("p", { role: "alert", className: "text-sm text-red-700" }, error)),
-                h("div", { className: "mt-8 border-t pt-6" },
-                    h("h4", { className: "mb-4 font-semibold" }, "\u5207\u308A\u629C\u304D\u30E1\u30E2"),
-                    h("div", { className: "flex flex-wrap items-end gap-2 sm:flex-nowrap" },
-                        h("label", { className: "w-28 shrink-0 text-sm" },
-                            "\u30BF\u30A4\u30E0\u30B9\u30BF\u30F3\u30D7",
-                            h("input", { className: inputClass, placeholder: "\u4F8B\uFF1A123", inputMode: "numeric", value: clipTime, onChange: e => setClipTime(formatClipTimeInput(e.target.value)) })),
-                        h("label", { className: "min-w-0 flex-1 text-sm" },
-                            "\u5185\u5BB9",
-                            h("input", { className: inputClass, value: clipNote, onChange: e => setClipNote(e.target.value) })),
-                        h("button", { className: buttonClass, disabled: busy || !clipTime.trim(), onClick: () => void addClip() }, "\u8FFD\u52A0")),
-                    clipError && h("p", { role: "alert", className: "mt-2 text-sm text-red-700" }, clipError),
-                    h("div", { className: "mt-4 space-y-2" }, clipsLoading ? h("p", { className: "text-sm text-gray-500" }, "\u8AAD\u307F\u8FBC\u307F\u4E2D") :
-                        [...clips].sort((a, b) => a.timestamp_seconds - b.timestamp_seconds || a.id.localeCompare(b.id)).map(c => h("div", { key: c.id, className: "rounded-lg border p-2 text-sm" }, editingClipId === c.id ?
-                            h("div", { className: "flex flex-wrap items-center gap-2 sm:flex-nowrap" },
-                                h("input", { "aria-label": "\u7DE8\u96C6\u3059\u308B\u30BF\u30A4\u30E0\u30B9\u30BF\u30F3\u30D7", className: inputClass + " !mt-0 w-28 shrink-0", inputMode: "numeric", value: editClipTime, onChange: e => setEditClipTime(formatClipTimeInput(e.target.value)) }),
-                                h("input", { "aria-label": "\u7DE8\u96C6\u3059\u308B\u5185\u5BB9", className: inputClass + " !mt-0 min-w-0 flex-1", value: editClipNote, onChange: e => setEditClipNote(e.target.value) }),
-                                h("button", { className: buttonClass, disabled: busy || !editClipTime.trim(), onClick: () => void saveEditedClip() }, "\u4FDD\u5B58"),
-                                h("button", { className: buttonClass, disabled: busy, onClick: () => setEditingClipId(null) }, "\u53D6\u6D88")) :
-                            h("div", { className: "flex items-center gap-2" },
-                                h("span", { className: "w-20 shrink-0 font-mono text-gray-600" }, timestampLabel(c.timestamp_seconds)),
-                                h("span", { className: "min-w-0 flex-1 whitespace-pre-wrap break-words" }, c.note),
-                                videoId && h("a", { className: "shrink-0 text-xs underline", target: "_blank", rel: "noopener noreferrer", href: `https://www.youtube.com/watch?v=${videoId}&t=${c.timestamp_seconds}s` }, "\u518D\u751F"),
-                                h("button", { className: "shrink-0 text-xs underline", disabled: busy, onClick: () => startEditClip(c) }, "\u7DE8\u96C6"),
-                                h("button", { className: "shrink-0 text-xs text-red-700", disabled: busy, onClick: () => void deleteClip(c.id) }, "\u524A\u9664"))))))) : h("h3", { className: "font-semibold" }, "\u914D\u4FE1\u3092\u9078\u629E"))));
+                h(RelatedShorts, {key:form.id, streamId:form.id, rows:shorts.filter(x=>x.stream_id===form.id), reload:reloadShorts, loading:shortLoading, loadError:shortError, parentBusy:busy})) : h("h3", {className:"font-semibold"}, "配信を選択"))));
+}
+function RelatedShorts({streamId, rows, reload, loading, loadError, parentBusy}) {
+    const blank = () => ({youtube_url:"",youtube_title:"",published_on:"",youtube_thumbnail:null,note:""});
+    const [draft,setDraft] = useState(null);
+    const [working,setWorking] = useState(false);
+    const [error,setError] = useState("");
+    const locked = working || parentBusy;
+    const change = (key,value) => setDraft(v=>({...v,[key]:value}));
+    async function fetchInfo() {
+        if (locked || !draft) return;
+        const id = youtubeVideoId(draft.youtube_url);
+        if (!id) {setError("YouTube URLを確認してください。");return;}
+        setWorking(true);setError("");
+        try {
+            const m = await fetchStreamMetadata(`https://www.youtube.com/shorts/${id}`);
+            setDraft(v=>({...v,youtube_title:m.youtube_title||"",youtube_thumbnail:m.youtube_thumbnail,published_on:m.published_at ? new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(m.published_at)) : v.published_on}));
+        } catch(e){setError(e.message);} finally {setWorking(false);}
+    }
+    async function saveShort(){
+        if(locked || !draft)return;
+        const id=youtubeVideoId(draft.youtube_url);
+        if(!id){setError("YouTube URLを確認してください。");return;}
+        setWorking(true);setError("");
+        try {
+            const payload={stream_id:streamId,youtube_video_id:id,youtube_url:`https://www.youtube.com/shorts/${id}`,youtube_title:draft.youtube_title.trim(),published_on:draft.published_on||null,youtube_thumbnail:draft.youtube_thumbnail||null,note:draft.note.trim()};
+            const q=draft.id ? supabase.from("personal_stream_shorts").update(payload).eq("id",draft.id).eq("stream_id",streamId) : supabase.from("personal_stream_shorts").insert(payload);
+            const {error}=await q.select("id").single();if(error)throw error;
+            setDraft(null);await reload();
+        }catch(e){setError(e.message);}finally{setWorking(false);}
+    }
+    async function remove(row){
+        if(locked || !window.confirm("関連ショートの紐づけを解除しますか？"))return;
+        setWorking(true);setError("");try{const {error}=await supabase.from("personal_stream_shorts").delete().eq("id",row.id).eq("stream_id",streamId).select("id").single();if(error)throw error;setDraft(null);await reload();}catch(e){setError(e.message);}finally{setWorking(false);}
+    }
+    const field=(label,key,type="text")=>h("label",{className:"block text-sm"},label,h("input",{className:inputClass,type,value:draft[key]||"",disabled:locked,onChange:e=>{const value=e.target.value;if(key==="youtube_url")setDraft(v=>({...v,youtube_url:value,youtube_title:"",youtube_thumbnail:null,published_on:""}));else change(key,value);}}));
+    return h("section",{className:"mt-8 border-t pt-6 space-y-3"},
+        h("div",{className:"flex items-center justify-between"},h("h4",{className:"font-semibold"},`関連ショート（${rows.length}件）`),h("button",{className:buttonClass,disabled:locked||loading||!!loadError,onClick:()=>{setDraft(blank());setError("");}},"追加")),
+        (error||loadError)&&h("p",{role:"alert",className:"text-sm text-red-700"},error||loadError),
+        loading&&h("p",null,"読み込み中"),
+        draft&&h("div",{className:"rounded-lg border p-3 space-y-2"},field("YouTube URL","youtube_url","url"),h("button",{className:buttonClass,disabled:locked,onClick:()=>void fetchInfo()},"情報を取得・再取得"),field("YouTubeタイトル","youtube_title"),field("投稿日","published_on","date"),draft.youtube_thumbnail&&h("img",{src:draft.youtube_thumbnail,className:"w-32 rounded",referrerPolicy:"no-referrer"}),h("label",{className:"block text-sm"},"メモ",h("textarea",{className:inputClass,rows:3,value:draft.note,disabled:locked,onChange:e=>change("note",e.target.value)})),h("div",{className:"flex gap-2"},h("button",{className:buttonClass,disabled:locked,onClick:()=>void saveShort()},"保存"),h("button",{className:buttonClass,disabled:locked,onClick:()=>setDraft(null)},"キャンセル"))),
+        ...rows.map(r=>h("div",{key:r.id,className:"rounded-lg border p-3 space-y-2"},r.youtube_thumbnail&&h("img",{src:r.youtube_thumbnail,className:"w-32 rounded",referrerPolicy:"no-referrer"}),h("a",{href:`https://www.youtube.com/shorts/${r.youtube_video_id}`,target:"_blank",rel:"noopener noreferrer",className:"underline block"},r.youtube_title||r.youtube_url),h("p",{className:"text-xs text-gray-500"},r.published_on||"投稿日未入力"),h("p",{className:"whitespace-pre-wrap text-sm"},r.note),h("div",{className:"flex gap-2"},h("button",{className:buttonClass,disabled:locked,onClick:()=>{setDraft({...r});setError("");}},"編集"),h("button",{className:buttonClass,disabled:locked,onClick:()=>void remove(r)},"紐づけ解除")))));
 }

@@ -11,7 +11,7 @@ export async function fetchStreamMetadata(url) {
             const result = await response.json();
             if (!response.ok)
                 throw new Error(result.error || "取得できませんでした。");
-    return { youtube_title: result.title ?? null, youtube_thumbnail: result.thumbnail ?? null, youtube_scheduled_at: result.scheduledAt ?? null, actual_start_at: result.actualStartAt ?? null, actual_end_at: result.actualEndAt ?? null, duration_minutes: result.durationMinutes ?? null, ...(result.actualEndAt ? {status:"completed"} : result.actualStartAt ? {status:"live"} : result.scheduledAt ? {status:"scheduled"} : {}) };
+    return { published_at: result.publishedAt ?? null, youtube_title: result.title ?? null, youtube_thumbnail: result.thumbnail ?? null, youtube_scheduled_at: result.scheduledAt ?? null, actual_start_at: result.actualStartAt ?? null, actual_end_at: result.actualEndAt ?? null, duration_minutes: result.durationMinutes ?? null, ...(result.actualEndAt ? {status:"completed"} : result.actualStartAt ? {status:"live"} : result.scheduledAt ? {status:"scheduled"} : {}) };
 }
 
 export function calendarMetadata(metadata, fallback) {
