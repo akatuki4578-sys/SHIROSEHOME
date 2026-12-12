@@ -1,6 +1,7 @@
 "use client";
 import { h, Fragment, useCallback, useEffect, useMemo, useState } from "../core/runtime.js";
 import { supabase } from "../core/supabase.js";
+import { withMaterialImages, materialGrid, materialImage } from "../shared/material-image.js";
 const input = "mt-1 w-full rounded-lg border border-gray-300 bg-white p-2 text-sm";
 const btn = "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-40";
 const primary = "rounded-lg bg-[#252525] px-4 py-2 text-sm text-white disabled:opacity-40";
@@ -267,11 +268,11 @@ export default function CreatorMemo({ mode = "creators", openRequests, focusedCr
     const reload = useCallback(async () => {
         if (!supabase)
             return;
-        const [a, b, c, d, m] = await Promise.all([supabase.from("personal_creators").select("*").order("name"), supabase.from("personal_creator_requests").select("*").order("created_at", { ascending: false }), supabase.from("personal_creator_fields").select("name").order("name"), supabase.from("personal_material_categories").select("name").order("name"), supabase.from("personal_used_materials").select("id,name,creator_id,category,status,amount")]);
+        const [a, b, c, d, m] = await Promise.all([supabase.from("personal_creators").select("*").order("name"), supabase.from("personal_creator_requests").select("*").order("created_at", { ascending: false }), supabase.from("personal_creator_fields").select("name").order("name"), supabase.from("personal_material_categories").select("name").order("name"), supabase.from("personal_used_materials").select("id,name,creator_id,category,status,amount,image_path")]);
         if (a.error || b.error || c.error || d.error || m.error)
             setError([a.error?.message, b.error?.message, c.error?.message,d.error?.message,m.error?.message].filter(Boolean).join(" / "));
         else {
-            setCreators((a.data || [])); setMaterialCats((d.data || []).map(x=>x.name)); setMaterials(m.data || []);
+            setCreators((a.data || [])); setMaterialCats((d.data || []).map(x=>x.name)); setMaterials(await withMaterialImages(m.data || []));
             setRequests((b.data || []));
             setAreas((c.data || []).map(x => x.name));
             setError("");
@@ -497,7 +498,7 @@ export default function CreatorMemo({ mode = "creators", openRequests, focusedCr
                     h("div", { className: "space-y-1" },
                         h("h4", { className: "font-semibold" }, "\u5099\u8003"),
                         h("p", { className: "whitespace-pre-wrap text-sm" }, creatorDraft.memo || "—"))),
-                creatorDraft.id && !creatorEditing && creatorDraft.is_material_creator && h("div",{className:"space-y-2 border-t pt-4"},h("h4",null,"使用素材"),creatorDraft.terms_url && h("a",{href:creatorDraft.terms_url,target:"_blank",rel:"noopener noreferrer"},"共通利用規約"),["owned","wanted"].map(status=>{const list=materials.filter(m=>m.creator_id===creatorDraft.id&&m.status===status);return h("div",{key:status,className:"space-y-2"},h("h4",{className:"font-medium"},status==="wanted"?"購入予定素材":"汎用素材","（",list.length,"件）"),list.map(m=>h("p",{key:m.id,className:"text-sm"},m.name," / ",m.category," / ",m.amount==null?"未入力":Number(m.amount).toLocaleString("ja-JP")+"円")),h("p",{className:"text-sm"},"合計：",list.reduce((a,m)=>a+Number(m.amount||0),0).toLocaleString("ja-JP"),"円（未入力 ",list.filter(m=>m.amount==null).length,"件）"));})),
+                creatorDraft.id && !creatorEditing && creatorDraft.is_material_creator && h("div",{className:"space-y-2 border-t pt-4"},h("h4",null,"使用素材"),creatorDraft.terms_url && h("a",{href:creatorDraft.terms_url,target:"_blank",rel:"noopener noreferrer"},"共通利用規約"),["owned","wanted"].map(status=>{const list=materials.filter(m=>m.creator_id===creatorDraft.id&&m.status===status);return h("div",{key:status,className:"space-y-2"},h("h4",{className:"font-medium"},status==="wanted"?"未所持素材":"汎用素材","（",list.length,"件）"),h("div",{style:materialGrid},list.map(m=>h("div",{key:m.id,className:"text-sm"},materialImage(m),h("p",null,m.name),h("p",{className:"text-xs text-gray-500"},m.category),h("p",null,m.amount==null?"未入力":Number(m.amount).toLocaleString("ja-JP")+"円")))),h("p",{className:"text-sm"},"合計：",list.reduce((a,m)=>a+Number(m.amount||0),0).toLocaleString("ja-JP"),"円（未入力 ",list.filter(m=>m.amount==null).length,"件）"));})),
                 creatorDraft.id && !creatorEditing && creatorDraft.is_request_creator && h("div", { className: "space-y-2 border-t pt-4" },
                     h("div", { className: "flex items-center justify-between" },
                         h("h4", { className: "font-semibold" }, "\u4F9D\u983C\u5C65\u6B74"),
