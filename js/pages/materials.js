@@ -12,7 +12,7 @@ catch {
     return false;
 } };
 export default function Materials({openCreator}) {
-    const [tab,setTab]=useState("wanted");
+    const [tab,setTab]=useState("owned");
     const [creators,setCreators]=useState([]);
     const [catalog,setCatalog]=useState([]);
     const [items, setItems] = useState([]);
@@ -96,7 +96,7 @@ export default function Materials({openCreator}) {
         h("div", { className: "flex flex-wrap items-center justify-between gap-3" },
             h("p", { className: "text-sm text-gray-500" }, "\u914D\u4FE1\u306A\u3069\u3067\u4F7F\u7528\u3059\u308B\u7D20\u6750\u306E\u914D\u5E03\u5143\u30FB\u5229\u7528\u898F\u7D04\u30FB\u4FDD\u5B58\u5148\u3092\u7BA1\u7406\u3057\u307E\u3059\u3002"),
             h("button", { type: "button", onClick: () => { setError(""); setDraft({...empty(),status:tab}); }, className: "rounded-md bg-[#252525] px-4 py-2 text-sm text-white" }, "\u7D20\u6750\u3092\u767B\u9332")),
-        h("div",{className:"flex gap-2"},...[ ["wanted","チェック素材"],["owned","使用素材"] ].map(([k,label])=>h("button",{className:tab===k?"rounded-md bg-[#252525] px-4 py-2 text-sm text-white":buttonStyle,onClick:()=>{setTab(k);setCategory("");}},label))),
+        h("div",{className:"flex gap-2"},...[ ["owned","汎用素材"],["wanted","購入予定素材"] ].map(([k,label])=>h("button",{className:tab===k?"rounded-md bg-[#252525] px-4 py-2 text-sm text-white":buttonStyle,onClick:()=>{setTab(k);setCategory("");}},label))),
         h("p",{className:"text-sm"},tab==="wanted"?"購入予定合計：":"購入金額合計：",items.filter(x=>x.status===tab).reduce((a,x)=>a+Number(x.amount||0),0).toLocaleString("ja-JP"),"円（未入力 ",items.filter(x=>x.status===tab&&x.amount==null).length,"件）"),
         h("div", { className: "grid gap-2 sm:grid-cols-[minmax(0,1fr)_220px]" },
             h("input", { "aria-label": "\u7D20\u6750\u3092\u691C\u7D22", placeholder: "\u7D20\u6750\u540D\u30FB\u5236\u4F5C\u8005\u306A\u3069\u3067\u691C\u7D22", className: inputStyle + " !mt-0", value: query, onChange: e => setQuery(e.target.value) }),
@@ -118,7 +118,7 @@ export default function Materials({openCreator}) {
                         h("button", { type: "button", className: buttonStyle, disabled: busy, onClick: () => void remove(item) }, "\u524A\u9664"))),
                 h("p",{className:"mt-2 text-sm"},item.amount==null?"金額未入力":Number(item.amount)===0?"無料":Number(item.amount).toLocaleString("ja-JP")+"円"),
                 item.creator_id && h("button",{className:buttonStyle,onClick:()=>openCreator?.(item.creator_id)},"クリエイター詳細"),
-                item.status==="wanted" && h("button",{className:buttonStyle,onClick:()=>setDraft({...item,status:"owned"})},"使用素材へ移動"),
+                item.status==="wanted" && h("button",{className:buttonStyle,onClick:()=>setDraft({...item,status:"owned"})},"汎用素材へ移動"),
                 item.memo && h("p", { className: "mt-3 whitespace-pre-wrap break-words text-sm text-gray-600" }, item.memo),
                 h("div", { className: "mt-4 flex flex-wrap gap-2" },
                     link(item.source_url, "配布元"),
@@ -129,7 +129,7 @@ export default function Materials({openCreator}) {
             h("div", { role: "dialog", "aria-modal": "true", "aria-labelledby": "material-editor-title", className: "max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl sm:p-6" },
                 h("h3", { id: "material-editor-title", className: "mb-4 font-semibold" }, draft.id ? "素材を編集" : "素材を登録"),
                 h("div", { className: "grid gap-4 sm:grid-cols-2" },
-                    h("label",{className:"block text-sm"},"登録先",h("select",{className:inputStyle,value:draft.status,onChange:e=>setDraft(v=>({...v,status:e.target.value}))},h("option",{value:"wanted"},"チェック素材"),h("option",{value:"owned"},"使用素材"))),
+                    h("label",{className:"block text-sm"},"登録先",h("select",{className:inputStyle,value:draft.status,onChange:e=>setDraft(v=>({...v,status:e.target.value}))},h("option",{value:"owned"},"汎用素材"),h("option",{value:"wanted"},"購入予定素材"))),
                     h("label",{className:"block text-sm"},draft.status==="wanted"?"購入予定金額（円）":"購入金額（円）",h("input",{className:inputStyle,type:"number",min:0,step:1,value:draft.amount??"",onChange:e=>setDraft(v=>({...v,amount:e.target.value}))})),
                     [["name", "素材名"], ["source_url", "配布元URL"], ["terms_url", "利用規約URL"], ["storage_url", "保存先URL"]].map(([key, label]) => h("label", { key: key, className: "block text-sm" },
                         label,

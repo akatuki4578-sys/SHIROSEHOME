@@ -4,7 +4,7 @@ import { supabase } from "../core/supabase.js";
 const field = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm";
 const secondary = "rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50";
 const primary = "rounded-lg bg-[#252525] px-4 py-2 text-sm text-white disabled:opacity-40";
-const types = {tips:"通常メモ",plan:"企画案",short:"ショート案",materials:"通常メモ"};
+const types = {tips:"メモ",plan:"企画案",short:"ショート案",materials:"メモ"};
 const kinds = {plan:["個人企画","コラボ企画","事務所・グループ企画","その他"],short:["オリジナル","配信切り抜き","流行・トレンド","その他"]};
 const progresses = {plan:["アイデア","検討中","準備中","実施済み","保留"],short:["アイデア","制作予定","制作中","完成","投稿済み","保留"]};
 const blank = () => ({ title: "", body: "", memo_type: "tips", author_name: "", idea_kind:"", idea_progress:"", idea_date:"", favorite: false, urlsText: "", imagesText: "" });
@@ -136,7 +136,7 @@ export default function InfoMemo() {
                 return;
             }
         }
-        const payload = { title: draft.title.trim(), body: draft.body, memo_type: draft.memo_type, author_name: draft.author_name.trim(), idea_kind:draft.idea_kind, idea_progress:draft.idea_progress, idea_date:draft.idea_date||null, favorite: draft.favorite, source_urls: urls, image_urls: images };
+        const payload = { title: draft.title.trim(), body: draft.body, memo_type: draft.memo_type, author_name: draft.memo_type === "tips" ? draft.author_name.trim() : "", idea_kind:draft.memo_type === "tips" ? "" : draft.idea_kind, idea_progress:draft.memo_type === "tips" ? "" : draft.idea_progress, idea_date:draft.memo_type === "tips" ? null : (draft.idea_date||null), favorite: draft.favorite, source_urls: urls, image_urls: images };
         const result = draft.id
             ? await supabase.from("personal_info_memos").update(payload).eq("id", draft.id).select("id").single()
             : await supabase.from("personal_info_memos").insert(payload).select("id").single();
@@ -186,7 +186,9 @@ export default function InfoMemo() {
         setBusy(false);
         setPendingFiles([]);
         setFilter(draft.memo_type);
-        setSelected(memoId);
+        setSelected(null);
+        setSearch("");
+        setFavoritesOnly(false);
         setDraft(null);
         await load();
     }
@@ -233,7 +235,10 @@ export default function InfoMemo() {
             h("button", { type: "button", className: "mt-2 rounded border border-red-300 px-3 py-1", disabled: busy, onClick: () => void cleanupNotice() }, "\u753B\u50CF\u524A\u9664\u3092\u518D\u8A66\u884C")),
         draft ? h("div", { className: "space-y-5 rounded-xl border bg-white p-5 sm:p-7" },
             h("h3", { className: "text-lg font-semibold" }, draft.id ? "メモを編集" : "メモを新規登録"),
-            h("label", { className: "block text-sm" }, "タイトル（必須）",
+            h("label", { className: "block text-sm" }, "登録種類",
+                h("select", { className: field, value: draft.memo_type, disabled: busy || !!draft.id, onChange: e => { const type = e.target.value; setDraft(v => ({...v, memo_type:type, idea_kind:"", idea_progress:type === "tips" ? "" : "アイデア", idea_date:""})); } },
+                    ...["tips","plan","short"].map(type => h("option", {key:type,value:type}, types[type])))),
+            h("label", { className: "block text-sm" }, draft.memo_type === "plan" ? "企画タイトル（必須）" : "タイトル（必須）",
                 h("input", { className: field, value: draft.title, maxLength: 200, onChange: e => setDraft({ ...draft, title: e.target.value }) })),
             draft.memo_type === "tips" && h("label", { className: "block text-sm" }, "投稿者名",
                 h("input", { className: field, value: draft.author_name, maxLength: 200, onChange: e => setDraft({ ...draft, author_name: e.target.value }) })),
@@ -291,7 +296,7 @@ export default function InfoMemo() {
                     h("button", { className: primary, onClick: () => { setDraft({...blank(), memo_type: filter, idea_progress:filter==="tips"?"":"アイデア"}); setPendingFiles([]); setError(""); } }, "\u65B0\u898F\u767B\u9332"))),
             h("input", { "aria-label": "\u60C5\u5831\u30E1\u30E2\u3092\u691C\u7D22", className: field + " !mt-0", placeholder: "タイトル・名前・メモで検索", value: search, onChange: e => setSearch(e.target.value) }),
             h("div", { className: "flex flex-wrap items-center gap-2" },
-                [{ id: "tips", name: "通常メモ" }, { id: "plan", name: "企画案" }, { id: "short", name: "ショート案" }].map(c => h("button", { key: c.id, onClick: () => setFilter(c.id), className: `rounded-lg border px-3 py-2 text-sm ${filter === c.id ? "border-[#252525] bg-[#252525] text-white" : "border-gray-300 bg-white hover:bg-gray-50"}` }, c.name)),
+                [{ id: "tips", name: "メモ" }, { id: "plan", name: "企画案" }, { id: "short", name: "ショート案" }].map(c => h("button", { key: c.id, onClick: () => setFilter(c.id), className: `rounded-lg border px-3 py-2 text-sm ${filter === c.id ? "border-[#252525] bg-[#252525] text-white" : "border-gray-300 bg-white hover:bg-gray-50"}` }, c.name)),
                 h("label", { className: "ml-2 flex items-center gap-2 text-sm" },
                     h("input", { type: "checkbox", checked: favoritesOnly, onChange: e => setFavoritesOnly(e.target.checked) }),
                     "\u304A\u6C17\u306B\u5165\u308A\u306E\u307F")),
