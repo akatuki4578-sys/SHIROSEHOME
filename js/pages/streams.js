@@ -411,15 +411,23 @@ function RelatedShorts({streamId, rows, reload, loading, loadError, parentBusy})
     const [working,setWorking] = useState(false);
     const [error,setError] = useState("");
     const locked = working || parentBusy;
+    const videoId = youtubeVideoId(draft?.youtube_url || "");
+    const [pendingId,setPendingId] = useState(null);
+    useEffect(() => {
+        if (!videoId || pendingId !== videoId || locked) return;
+        const timer = setTimeout(() => { setPendingId(null); void fetchInfo(); }, 700);
+        return () => clearTimeout(timer);
+    }, [videoId,pendingId,locked]);
     const change = (key,value) => setDraft(v=>({...v,[key]:value}));
     async function fetchInfo() {
         if (locked || !draft) return;
+        setPendingId(null);
         const id = youtubeVideoId(draft.youtube_url);
         if (!id) {setError("YouTube URLを確認してください。");return;}
         setWorking(true);setError("");
         try {
             const m = await fetchStreamMetadata(`https://www.youtube.com/shorts/${id}`);
-            setDraft(v=>({...v,youtube_title:m.youtube_title||"",youtube_thumbnail:m.youtube_thumbnail,published_on:m.published_at ? new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(m.published_at)) : v.published_on}));
+            setDraft(v=>({...v,youtube_title:m.youtube_title||"",youtube_thumbnail:m.youtube_thumbnail,published_on:m.published_at ? new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(m.published_at)) : ""}));
         } catch(e){setError(e.message);} finally {setWorking(false);}
     }
     async function saveShort(){
@@ -438,11 +446,18 @@ function RelatedShorts({streamId, rows, reload, loading, loadError, parentBusy})
         if(locked || !window.confirm("関連ショートの紐づけを解除しますか？"))return;
         setWorking(true);setError("");try{const {error}=await supabase.from("personal_stream_shorts").delete().eq("id",row.id).eq("stream_id",streamId).select("id").single();if(error)throw error;setDraft(null);await reload();}catch(e){setError(e.message);}finally{setWorking(false);}
     }
-    const field=(label,key,type="text")=>h("label",{className:"block text-sm"},label,h("input",{className:inputClass,type,value:draft[key]||"",disabled:locked,onChange:e=>{const value=e.target.value;if(key==="youtube_url")setDraft(v=>({...v,youtube_url:value,youtube_title:"",youtube_thumbnail:null,published_on:""}));else change(key,value);}}));
+    const field=(label,key,type="text")=>h("label",{className:"block text-sm"},label,h("input",{className:inputClass,type,value:draft[key]||"",disabled:locked,onChange:e=>{const value=e.target.value;if(key==="youtube_url"){const next=youtubeVideoId(value);if(next!==videoId){setPendingId(next);setDraft(v=>({...v,youtube_url:value,youtube_title:"",youtube_thumbnail:null,published_on:""}));}else change(key,value);}else change(key,value);}}));
     return h("section",{className:"mt-8 border-t pt-6 space-y-3"},
-        h("div",{className:"flex items-center justify-between"},h("h4",{className:"font-semibold"},`関連ショート（${rows.length}件）`),h("button",{className:buttonClass,disabled:locked||loading||!!loadError,onClick:()=>{setDraft(blank());setError("");}},"追加")),
+        h("div",{className:"flex items-center justify-between"},h("h4",{className:"font-semibold"},`関連ショート（${rows.length}件）`),h("button",{className:buttonClass,disabled:locked||loading||!!loadError,onClick:()=>{setPendingId(null);setDraft(blank());setError("");}},"追加")),
         (error||loadError)&&h("p",{role:"alert",className:"text-sm text-red-700"},error||loadError),
         loading&&h("p",null,"読み込み中"),
-        draft&&h("div",{className:"rounded-lg border p-3 space-y-2"},field("YouTube URL","youtube_url","url"),h("button",{className:buttonClass,disabled:locked,onClick:()=>void fetchInfo()},"情報を取得・再取得"),field("YouTubeタイトル","youtube_title"),field("投稿日","published_on","date"),draft.youtube_thumbnail&&h("img",{src:draft.youtube_thumbnail,className:"w-32 rounded",referrerPolicy:"no-referrer"}),h("label",{className:"block text-sm"},"メモ",h("textarea",{className:inputClass,rows:3,value:draft.note,disabled:locked,onChange:e=>change("note",e.target.value)})),h("div",{className:"flex gap-2"},h("button",{className:buttonClass,disabled:locked,onClick:()=>void saveShort()},"保存"),h("button",{className:buttonClass,disabled:locked,onClick:()=>setDraft(null)},"キャンセル"))),
-        ...rows.map(r=>h("div",{key:r.id,className:"rounded-lg border p-3 space-y-2"},r.youtube_thumbnail&&h("img",{src:r.youtube_thumbnail,className:"w-32 rounded",referrerPolicy:"no-referrer"}),h("a",{href:`https://www.youtube.com/shorts/${r.youtube_video_id}`,target:"_blank",rel:"noopener noreferrer",className:"underline block"},r.youtube_title||r.youtube_url),h("p",{className:"text-xs text-gray-500"},r.published_on||"投稿日未入力"),h("p",{className:"whitespace-pre-wrap text-sm"},r.note),h("div",{className:"flex gap-2"},h("button",{className:buttonClass,disabled:locked,onClick:()=>{setDraft({...r});setError("");}},"編集"),h("button",{className:buttonClass,disabled:locked,onClick:()=>void remove(r)},"紐づけ解除")))));
+        draft&&h("div",{className:"rounded-lg border p-3 space-y-2"},field("YouTube URL","youtube_url","url"),h("button",{className:buttonClass,disabled:locked,onClick:()=>void fetchInfo()},"情報を取得・再取得"),working&&h("p",{className:"text-xs text-gray-500"},"処理中…"),field("YouTubeタイトル","youtube_title"),field("投稿日","published_on","date"),draft.youtube_thumbnail&&h("img",{src:draft.youtube_thumbnail,className:"w-32 rounded",referrerPolicy:"no-referrer"}),h("label",{className:"block text-sm"},"メモ",h("textarea",{className:inputClass,rows:3,value:draft.note,disabled:locked,onChange:e=>change("note",e.target.value)})),h("div",{className:"flex gap-2"},h("button",{className:buttonClass,disabled:locked||!!pendingId,onClick:()=>void saveShort()},"保存"),h("button",{className:buttonClass,disabled:locked,onClick:()=>{setPendingId(null);setDraft(null);}},"キャンセル"))),
+        h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill, minmax(min(100%, 145px), 1fr))",gap:"12px"}},
+            ...rows.map(r=>h("article",{key:r.id,className:"rounded-lg border p-2 space-y-2",style:{minWidth:"0"}},
+                h("a",{href:`https://www.youtube.com/shorts/${r.youtube_video_id}`,target:"_blank",rel:"noopener noreferrer",style:{display:"block",aspectRatio:"9 / 16",background:"#111",overflow:"hidden",borderRadius:"6px"}},
+                    r.youtube_thumbnail ? h("img",{src:r.youtube_thumbnail,alt:r.youtube_title||"ショート動画",referrerPolicy:"no-referrer",style:{width:"100%",height:"100%",objectFit:"contain"}}) : h("span",{style:{color:"white",display:"grid",height:"100%",placeItems:"center"}},"YouTubeで開く")),
+                h("p",{className:"text-sm font-semibold",style:{overflowWrap:"anywhere"}},r.youtube_title||r.youtube_url),
+                h("p",{className:"text-xs text-gray-500"},r.published_on||"投稿日未入力"),
+                h("button",{className:buttonClass,disabled:locked,onClick:()=>{setPendingId(null);setDraft({...r});setError("");}},"詳細・編集"),
+                h("button",{className:buttonClass,disabled:locked,onClick:()=>void remove(r)},"紐づけ解除")))));
 }
